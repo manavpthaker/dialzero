@@ -115,8 +115,14 @@ export function personForHandle(handle: string | null | undefined): number | nul
   if (!h || h === 'me') return null;
   try {
     const p = resolveIdentifier('handle', h)?.personId ?? null;
-    return p != null && p === ownerId() ? null : p;
+    return p != null && p === cachedOwner() ? null : p;
   } catch { return null; }
+}
+let ownerCache: { at: number; id: number | null } | null = null;
+/** ownerId(), asked once a minute: a fill reads thousands of rows. */
+function cachedOwner(): number | null {
+  if (!ownerCache || Date.now() - ownerCache.at > 60_000) ownerCache = { at: Date.now(), id: ownerId() };
+  return ownerCache.id;
 }
 /** Chats that are the assistant's own conversations (a user's DM, a configured group), already in `messages`. */
 export function isAssistantChat(chatId: string): boolean {

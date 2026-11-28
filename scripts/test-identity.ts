@@ -203,6 +203,13 @@ await check('tools: same_person merges (owner only), undo_same_person lists and 
   assert.match(String(await tool('people_questions')({ answer_id: qid, yes: false }, OWNER)), /already answered/);
 });
 
+await check('"text Robbie": two contacts merged into one person are one person, not a question', async () => {
+  const { resolveWho } = await import('../src/person-context.js');
+  const who = resolveWho('robbie');
+  assert.ok(who && !('ambiguous' in who), JSON.stringify(who));
+  assert.equal(who.person?.name, 'Robin Park');
+});
+
 await check('find_person finds a nickname the profile gave', async () => {
   const out = String(await tool('find_person')({ query: 'Mama Jo' }, OWNER));
   assert.match(out, /Jo Rivera/);

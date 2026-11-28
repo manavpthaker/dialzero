@@ -10,6 +10,7 @@
 
 import db, { factsByPersonId, findPersonByPhone, getOpenTasks, getPersonById, getPersonHandles, peopleSearch, type Fact, type Person } from './db.js';
 import { byFrecency, noteOpen } from './frecency.js';
+import { canonicalPerson, NODE_BASE } from './people/identity.js';
 import { normalizePhone } from './lib/phone.js';
 import { getTimezone } from './config.js';
 import { pageForPerson, renderPage } from './context-pages.js';
@@ -104,6 +105,17 @@ function byAlias(word: string): Person[] {
   return [...new Map(all.map((p) => [p.id, p])).values()];
 }
 
+/** Contacts the owner said are one person (src/people/identity.ts) count once: as the record they were merged into. */
+function oneEach(list: Person[]): Person[] {
+  const out = new Map<number, Person>();
+  for (const p of list) {
+    let k = p;
+    try { const c = canonicalPerson(p.id); if (c !== p.id && c < NODE_BASE) k = getPersonById(c) ?? p; } catch { /* identity tables not ready */ }
+    if (!out.has(k.id)) out.set(k.id, k);
+  }
+  return [...out.values()];
+}
+
 /** Who the owner means: an open text loop first (the assistant already knows that thread), then what they call them, then people. */
 export function resolveWho(word: string): Who | { ambiguous: string[] } | null {
   const found = findTextItem(word);
@@ -114,13 +126,13 @@ export function resolveWho(word: string): Who | { ambiguous: string[] } | null {
     const handles = person ? allHandles(person.id) : [item.chatId];
     return { name: item.name, person, item, handles: [...new Set([item.chatId, ...handles])] };
   }
-  const alias = byAlias(word);
+  const alias = oneEach(byAlias(word));
   if (alias.length === 1) { noteOpen('person', alias[0].id); return { name: `${cap(word)} (${alias[0].name})`, label: cap(word), person: alias[0], handles: allHandles(alias[0].id) }; }
   if (alias.length > 1) return { ambiguous: byFrecency(alias, (p) => p.id).map((p) => p.name) };
   const w = word.toLowerCase();
   // A name that starts with what the owner said ("Sam" → Sam Rivera), never one that merely contains it ("mom" → Jordan Momsen).
   // The people the owner deals with most and most lately first (src/frecency.ts): order only, never a pick.
-  const hits = byFrecency(peopleSearch(word, 12).filter((p) => ` ${p.name.toLowerCase()}`.includes(` ${w}`)), (p) => p.id);
+  const hits = byFrecency(oneEach(peopleSearch(word, 12).filter((p) => ` ${p.name.toLowerCase()}`.includes(` ${w}`))), (p) => p.id);
   const exact = hits.filter((p) => p.name.toLowerCase() === w);
   const firstName = hits.filter((p) => p.name.toLowerCase().split(/\s+/)[0] === w);
   const pick = exact.length === 1 ? exact[0] : exact.length === 0 && firstName.length === 1 ? firstName[0] : hits.length === 1 ? hits[0] : null;
