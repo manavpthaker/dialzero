@@ -1,7 +1,7 @@
 // Tier 2 Phase 1 — Actions layer: propose → confirm → execute, gated.
 //
-// The agent only ever sees these four tools. The actual executors (browser
-// reorder, and later bookings / calls) live in EXECUTORS and run INSIDE
+// The agent only ever sees these four tools. The actual executors (texts,
+// emails, calls, bookings, website jobs) live in EXECUTORS and run INSIDE
 // confirm_action — they are deliberately NOT registered as agent-callable
 // tools, so there is no path to "just run it" that bypasses the confirm gate.
 //
@@ -21,7 +21,6 @@ import {
 import { checkActionsEnabled, checkSpendCap } from '../lib/spend-cap.js';
 import { getOwner } from '../config.js';
 import { ownerOwnText } from '../lib/owner-text.js';
-import { runBrowserReorder } from './browser-reorder.js';
 import { runComputerUseAction, approveComputerUseTask } from './computer-use.js';
 import { prepareSendEmail, prepareSendIMessage, runSendEmail, runSendIMessage } from './outbound-send.js';
 import { callOwner, isPhoneConfigured, preparePlaceCall, runPlaceCall } from '../phone.js';
@@ -63,8 +62,11 @@ export function ownerGoRefusal(context: ToolContext, id: number): string | null 
   return refuse;
 }
 
+/** Tools that used to place orders. They have no executor: the assistant builds carts and never places orders. */
+export const ORDER_TOOLS: ReadonlySet<string> = new Set(['browser_reorder']);
+export const CART_ONLY_LINE = 'The assistant only builds carts; it never places orders. Open your cart on the store\'s site or app and check out yourself.';
+
 const EXECUTORS: Record<string, Executor> = {
-  browser_reorder: runBrowserReorder,
   computer_use: runComputerUseAction,
   computer_use_task: async (action: Action) => {
     let plan = action.summary;
@@ -122,14 +124,14 @@ export const actionTools: ToolDef[] = [
   {
     definition: {
       name: 'propose_action',
-      description: `Propose a real-world action that spends money or commits to a person (an order, booking, reschedule, or a text/email sent in the owner's name) — DO NOT execute it. This stages the action behind a confirmation gate; the user must reply "go #action:N" before anything runs. USE WHEN: the user asks you to order/reorder/buy something, book or reschedule, or otherwise take an action with a cost or an outside commitment. A text or email the owner explicitly asked for ("tell Priya I'm running late", "email the landlord about the leak") is send_now, not this; use send_imessage / send_email here only for a message that is your idea. Likewise a phone call they explicitly asked for ("call the dentist and move my cleaning") is call_now; use place_call here only for a call that is your suggestion. Write the message in the owner's voice, as the owner (not as an assistant). After calling this, DM the user the exact dm_format string returned. NEVER try to place the order yourself with the browser tool — propose it.`,
+      description: `Propose a real-world action that spends money or commits to a person (a booking, reschedule, or a text/email sent in the owner's name) — DO NOT execute it. This stages the action behind a confirmation gate; the user must reply "go #action:N" before anything runs. USE WHEN: the user asks you to book or reschedule, or otherwise take an action with a cost or an outside commitment. A text or email the owner explicitly asked for ("tell Priya I'm running late", "email the landlord about the leak") is send_now, not this; use send_imessage / send_email here only for a message that is your idea. Likewise a phone call they explicitly asked for ("call the dentist and move my cleaning") is call_now; use place_call here only for a call that is your suggestion. Write the message in the owner's voice, as the owner (not as an assistant). After calling this, DM the user the exact dm_format string returned. You never place orders: for groceries use instacart_cart, which builds the cart and the owner checks out themselves.`,
       input_schema: {
         type: 'object' as const,
         properties: {
           kind: { type: 'string', description: 'Category of action', enum: ['reorder', 'booking', 'call', 'computer_use', 'message'] },
-          tool_name: { type: 'string', description: 'Executor that will run this on confirm. "browser_reorder" places an order; "computer_use" runs a gated desktop input (click/type/key_press/scroll); "send_imessage" texts someone as the owner; "send_email" emails someone as the owner from their Gmail; "place_call" phones a business or person and works toward a goal, texting the owner the outcome after; "web_booking" books a table/appointment online in Chrome (book_online normally stages it for you); "web_task" does any other website task in Chrome, like cancelling a subscription (do_online normally stages it for you). The computer_use tool normally stages those for you.', enum: ['browser_reorder', 'computer_use', 'send_imessage', 'send_email', 'place_call', 'web_booking', 'web_task'] },
-          summary: { type: 'string', description: 'One-line human-readable description, e.g. "Reorder paper towels from Amazon" or "Book a 7pm table for 4 at Joe\'s Pizza"' },
-          payload: { type: 'object', description: 'Executor args, frozen at propose time. For browser_reorder: {store, item_url, quantity, max_price_cents, optional selectors}. For send_imessage: {text, and either to (phone or email) or person (a name in people) or person_id}. For send_email: {subject, body (plain text), cc?, in_reply_to? (the RFC Message-ID header when replying), and either to (array of emails) or person or person_id}. For place_call: {goal (what the call must get done, e.g. "book a table for 4 Sat 7pm"), context? (details the caller may share, e.g. name for the booking), keep_transcript? (true only if the owner asked to keep a word-for-word record; default false = outcome only; "keep transcript" in an edit sets it true), and either to (phone number) or person or person_id}. For web_booking: {what, where, when, party_size?, share, notes?}. For web_task: {task, site, share?, notes?}. For send_imessage, send_email, place_call and web_booking the summary is written for you from the payload.' },
+          tool_name: { type: 'string', description: 'Executor that will run this on confirm. "computer_use" runs a gated desktop input (click/type/key_press/scroll); "send_imessage" texts someone as the owner; "send_email" emails someone as the owner from their Gmail; "place_call" phones a business or person and works toward a goal, texting the owner the outcome after; "web_booking" books a table/appointment online in Chrome (book_online normally stages it for you); "web_task" does any other website task in Chrome, like cancelling a subscription (do_online normally stages it for you). The computer_use tool normally stages those for you.', enum: ['computer_use', 'send_imessage', 'send_email', 'place_call', 'web_booking', 'web_task'] },
+          summary: { type: 'string', description: 'One-line human-readable description, e.g. "Book a 7pm table for 4 at Joe\'s Pizza"' },
+          payload: { type: 'object', description: 'Executor args, frozen at propose time. For send_imessage: {text, and either to (phone or email) or person (a name in people) or person_id}. For send_email: {subject, body (plain text), cc?, in_reply_to? (the RFC Message-ID header when replying), and either to (array of emails) or person or person_id}. For place_call: {goal (what the call must get done, e.g. "book a table for 4 Sat 7pm"), context? (details the caller may share, e.g. name for the booking), keep_transcript? (true only if the owner asked to keep a word-for-word record; default false = outcome only; "keep transcript" in an edit sets it true), and either to (phone number) or person or person_id}. For web_booking: {what, where, when, party_size?, share, notes?}. For web_task: {task, site, share?, notes?}. For send_imessage, send_email, place_call and web_booking the summary is written for you from the payload.' },
           estimated_cost_cents: { type: 'number', description: 'Best estimate of total cost in cents (e.g. 2418 for $24.18). Omit for a free action. The executor aborts if the live total drifts >5% from this.' },
           reversible: { type: 'boolean', description: 'Whether the action can be undone (a refundable order = true; a non-refundable booking = false). Default false.' },
           category: { type: 'string', description: 'Optional free-text category (reserved for future per-category limits).' },
@@ -146,6 +148,7 @@ export const actionTools: ToolDef[] = [
       const enabled = checkActionsEnabled();
       if (!enabled.ok) return enabled.reason!;
 
+      if (ORDER_TOOLS.has(tool_name)) return `Not proposed: ${CART_ONLY_LINE} For groceries, use instacart_cart.`;
       if (!EXECUTORS[tool_name]) {
         return `Unknown executor "${tool_name}". Supported in this version: ${Object.keys(EXECUTORS).join(', ')}.`;
       }
@@ -250,6 +253,8 @@ export const actionTools: ToolDef[] = [
       const cap = checkSpendCap(row.estimated_cost_cents);
       if (!cap.ok) return cap.message;
 
+      // Carts only: an order row left from before never runs, whatever "go" comes through.
+      if (ORDER_TOOLS.has(row.tool_name)) return CART_ONLY_LINE;
       const executor = EXECUTORS[row.tool_name];
       if (!executor) {
         markActionFailed(id, `no executor for ${row.tool_name}`);

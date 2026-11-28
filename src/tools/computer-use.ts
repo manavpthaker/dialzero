@@ -11,7 +11,7 @@
 // The handler does NOT run these; it stages them in the `actions` table via
 // proposeAction and returns the dm string. confirm_action then runs
 // runComputerUseAction (registered in actions.ts EXECUTORS, NOT in the tool
-// registry — so the gate is unskippable, exactly like runBrowserReorder).
+// registry — so the gate is unskippable, like every other executor).
 //
 // Coordinate model: the model sees a downscaled JPEG (COMPUTER_USE_SCREENSHOT_PX
 // wide). cliclick operates in logical points. screencapture is native pixels.

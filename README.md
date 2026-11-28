@@ -135,7 +135,7 @@ Your personal files (`.env`, `config/profile.json`, your own `context/` files an
 | "Is my train late?" / "Can I walk from the station?" | Checks Amtrak's live data for the real departure, minutes late and track, and OpenStreetMap for walking and driving times. It never guesses a time, distance or address. |
 | "Get me an Uber to the airport at 5" | Sets up the ride in your Chrome, texts you the price and wait, and only requests it after your yes. |
 | (someone calls its number) | Answers as your receptionist: asks who's calling and why, puts contacts through (you press 1 to take it), and texts you a message from everyone else. Quiet hours and "messages only" are yours to set. |
-| "Put the grocery list on Instacart" | Fills your Instacart cart in Chrome from the shared grocery list and stops before checkout. |
+| "Put the grocery list on Instacart" | Fills your Instacart carts in Chrome from the shared grocery list, one per store, and stops before checkout: it only builds carts, you place the order. When the delivery receipt lands in your email, it checks off what was bought and clears what you took off at checkout. |
 | A voice memo | Transcribes it and files away what matters. |
 | "What did I tell Alex at lunch?" | If you use [Omi](https://omi.me) to record your conversations, it looks it up, and quietly keeps the promises, to-dos and people from each one (optional). |
 | (nothing, you're busy) | Optional, when Messages uses your own Apple ID: keeps a short list of texts you still owe a reply to, things you promised, and plans you agreed to, and drops each one once you've replied. |
@@ -174,7 +174,7 @@ Your Mac signs into Messages with an Apple ID. When you text that Apple ID, the 
 Honest list, compared with commercial assistants like Meta's Muse or Instinct:
 
 - It doesn't pay bills or talk to other companies' AI agents. It can ask to cancel a subscription, but it can't force one through: if a company insists on identity checks or a retention call with you, it hands that back to you.
-- Purchases are limited: it can reorder something online behind your approval, and it stops at the cart for groceries.
+- It doesn't buy things. It builds carts (groceries on Instacart) and you place the order.
 - No app, no hardware, no avatar. It's a contact you text.
 - It needs a Mac that stays on. No Mac, no assistant.
 - Setup takes about an hour and some patience.

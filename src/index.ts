@@ -25,6 +25,7 @@ import { startFollowups } from './followups.js';
 import { startFamilyRequests } from './family-requests.js';
 import { startOmiSync } from './omi-sync.js';
 import { startTextLoops } from './text-loops.js';
+import { startInstacartReceipts } from './instacart-receipts.js';
 import { recordRunningSha } from './lib/running-sha.js';
 import { startChromeHealth } from './lib/chrome-health.js';
 import { startTakeoverServer } from './takeover-server.js';
@@ -112,6 +113,8 @@ async function main() {
     ['chrome-health', startChromeHealth],
     // The take-over page: this Mac's screen in the owner's phone browser (needs TAKEOVER_BASE_URL).
     ['takeover', startTakeoverServer],
+    // Delivered Instacart receipts settle the Groceries list (INSTACART_RECEIPTS=off to stop).
+    ['instacart-receipts', startInstacartReceipts],
     // Follow-ups after "done" and email threads with companies, until settled.
     ['followups', startFollowups],
     // Calls/jobs the owner approved for the Family chat: post results back there.

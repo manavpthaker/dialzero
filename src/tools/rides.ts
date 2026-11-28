@@ -7,7 +7,7 @@
 import type { ToolDef, ToolContext } from './index.js';
 import { factsAbout } from '../db.js';
 import { getOwner } from '../config.js';
-import { webTaskTools } from './web-task.js';
+import { doOnlineTool } from './web-task.js';
 
 function homeAddress(): string | null {
   try {
@@ -57,7 +57,7 @@ export const rideTools: ToolDef[] = [
       const pickup = String(input.pickup ?? '').trim() || homeAddress();
       if (!pickup) return 'Where should the car pick them up? Ask the owner once.';
       const app = input.app === 'lyft' ? 'lyft' : 'uber';
-      return webTaskTools[0].handler({
+      return doOnlineTool().handler({
         ...(typeof input.owner_request === 'string' ? { owner_request: input.owner_request } : {}),
         task: rideTask({
           pickup, destination, app,

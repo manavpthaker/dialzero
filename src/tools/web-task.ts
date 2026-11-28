@@ -18,6 +18,14 @@ import { prepareWebTask, startWebTask, activeWebTaskRun, noteFillLoginTried, WEB
 import { takeCode, takeLink, matchItem, answerItem } from '../jobs.js';
 import { bookingWindowOpen } from '../web-booking.js';
 import { browserTools, browserActionRaw, quietCommandInGroupTab } from './browser.js';
+import { groceryListText, groceryTrips, openGroceryLines } from '../lib/grocery-trips.js';
+
+/** The tool that does a job on a website, by name: site_permissions sits first in the list, so a lookup by position started the wrong tool. */
+export function doOnlineTool(): ToolDef {
+  const t = webTaskTools.find((x) => x.definition.name === 'do_online');
+  if (!t) throw new Error('do_online is missing');
+  return t;
+}
 
 export const webTaskTools: ToolDef[] = [
   {
@@ -52,7 +60,7 @@ export const webTaskTools: ToolDef[] = [
   {
     definition: {
       name: 'do_online',
-      description: `Get something done on a WEBSITE in the owner's Chrome, where they're signed in and their password manager fills logins: cancel a subscription, export or download their data, change an account setting, start a return. USE THIS for any website task, never computer_use (computer_use is only for things outside Chrome). Bookings use book_online; orders use propose_action.
+      description: `Get something done on a WEBSITE in the owner's Chrome, where they're signed in and their password manager fills logins: cancel a subscription, export or download their data, change an account setting, start a return. For groceries on Instacart use instacart_cart instead; it only builds carts and the owner places the order, so never say a payment or approval is coming. USE THIS for any website task, never computer_use (computer_use is only for things outside Chrome). Bookings use book_online; orders use propose_action.
 - owner_request: the owner's exact words asking for it, copied from their message (this one or one in the last 30 minutes). With it, it runs now, no "go". Omit it when it's YOUR idea; then it's staged as #action:N for their "go".
 - task: the whole job in order, in plain words, e.g. "export all recordings as audio, then cancel the subscription". Put must-do-first steps first; it stops before cancelling if an earlier step fails.
 - site: the URL or the service name.
@@ -74,6 +82,11 @@ After calling this, tell the owner the returned line in one short sentence (for 
     handler: async (input, context?: ToolContext) => {
       const enabled = checkActionsEnabled();
       if (!enabled.ok) return enabled.reason!;
+      // A job can't open the Family Groceries list, so it gets the lines.
+      if (/family groceries|grocery list|groceries list/i.test(String(input.task ?? ''))) {
+        const list = groceryListText(groceryTrips(openGroceryLines()));
+        if (list) input = { ...input, task: `${String(input.task).trim()}\n\nThe Family Groceries list as of now:\n${list}` };
+      }
       const prepared = prepareWebTask(input);
       if ('error' in prepared) return `Not started: ${prepared.error}`;
       const refused = siteRuleRefusal(String(input.site ?? ''), String(input.task ?? ''));
