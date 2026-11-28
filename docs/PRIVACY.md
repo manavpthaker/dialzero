@@ -9,6 +9,7 @@ Plain answers to "where does my stuff go?"
 - **Your keys**: `.env`.
 - **No sign-in codes in saved texts.** A code in a text is masked ("••••••") before the text is stored; the code itself is kept in memory for 15 minutes only, so a website job can use it. `npx tsx scripts/mask-stored-codes.ts` masks codes in texts saved before this (counts only; `--apply` backs them up to `backups/` first).
 - **Call transcripts.** Business calls are kept in the call log for 30 days (`CALL_LOG_KEEP_DAYS`) so they can be reviewed, then cleared; the numbers (how long, who answered, the outcome) stay. Say "keep transcript" on an errand to keep that one.
+- **Omi live lines (only if you set `OMI_LIVE_SECRET`).** While the Omi app is listening, Omi's cloud sends each new transcript line to this Mac; the words, Omi's speaker label, whether it was you, and the times go in `assistant.db` (table `omi_live_segments`), with sign-in codes and passwords masked first. Lines older than 48 hours (`OMI_LIVE_KEEP_H`) are deleted each time new ones arrive; nothing is sent on from them. Delete them now with `npm run -s omi-live -- clear`; unset `OMI_LIVE_SECRET` to stop receiving.
 
 None of these are in the project's git history, and they're listed in `.gitignore` so you can't commit them by accident.
 

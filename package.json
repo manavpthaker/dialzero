@@ -90,6 +90,7 @@
     "test:omi-backfill": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-omi-backfill.ts",
     "test:context-pages": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-context-pages.ts",
     "pages:build": "tsx scripts/build-context-pages.ts",
+    "test:omi-live": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-omi-live.ts",
     "test:memory": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-memory.ts",
     "test:statements": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-statements.ts",
     "memory:backfill": "tsx scripts/memory-backfill.ts",
@@ -116,6 +117,7 @@
     "test:personal-prep": "tsx scripts/test-personal-prep.ts",
     "test:travel": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-travel.ts",
     "texts:loops": "tsx scripts/text-loops-review.ts",
+    "omi-live": "tsx scripts/omi-live.ts",
     "omi:reread": "tsx scripts/omi-reread.ts"
   },
   "dependencies": {

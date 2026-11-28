@@ -94,6 +94,9 @@ async function handleLocation(req: IncomingMessage, res: ServerResponse): Promis
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  // Omi's live transcript feed carries its secret in the path, so it's handled before the
+  // request log below (which prints the URL) and logs only its own line (src/omi-live.ts).
+  if (req.url?.startsWith('/omi/live/')) { await (await import('./omi-live.js')).handleOmiLive(req, res); return; }
   res.on('finish', () => console.log(`[voice] ${req.method} ${req.url} → ${res.getHeader('X-Voice-Status')}`));
   res.on('close', () => { if (!res.writableFinished) console.warn(`[voice] ${req.method} ${req.url} closed before reply`); });
   const path = req.url?.split('?')[0];
