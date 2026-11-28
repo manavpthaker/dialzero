@@ -5,6 +5,7 @@
 //   businesses  mark contact rows that are businesses (src/people/business.ts); script only, never nightly
 //   episodes    record entries' exact handles to people (src/people/link.ts), plus stale episode_people rows repaired
 //               (a merged-away person moves to the one it lives in now; a row that's not a person goes)
+//   companies   companies from mail domains (src/companies.ts), only with COMPANIES_ENABLED=true
 // Every step is idempotent: a second run changes nothing.
 import db, { getMemory, setMemory } from '../db.js';
 import { businessCandidates, markBusinesses, markedBusinessCount, resetBusinessCache, type BusinessHit } from './business.js';
@@ -90,14 +91,19 @@ export function stepEpisodes(o: { apply: boolean; sinceRowid?: number }) {
 // ---------- the nightly pass ----------
 
 const CURSOR = ['people-link', 'episode_rowid'] as const;
-/** Identity refreshed, new record entries linked, stale links repaired. One run a night. */
+/** Identity refreshed, new record entries linked, stale links repaired, and (when on) companies. One run a night. */
 export async function runNightly(): Promise<Record<string, unknown>> {
   resetOwnerCache(); resetBusinessCache(); ensureIdentity();
   const identity = seedIdentity();
   const since = Number(getMemory(...CURSOR) ?? 0) || 0;
   const episodes = stepEpisodes({ apply: true, sinceRowid: since });
   if (episodes.last_rowid > since) setMemory(...CURSOR, String(episodes.last_rowid));
-  return { identity, episodes: { read: episodes.read, linked: episodes.new_rows, repaired: episodes.repaired } };
+  let companies: Record<string, number> | { off: true } = { off: true };
+  try {
+    const c = await import('../companies.js');
+    if (c.companiesOn()) companies = await c.companiesTick();
+  } catch (err) { console.warn('[people-link] companies failed:', err instanceof Error ? err.message : err); }
+  return { identity, episodes: { read: episodes.read, linked: episodes.new_rows, repaired: episodes.repaired }, companies };
 }
 export const peopleLinkingOn = (): boolean => parseBoolEnv('PEOPLE_LINKING_ENABLED', true);
 /** At PEOPLE_LINKING_CRON (03:40 by default, after the things index and the pages). */

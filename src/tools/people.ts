@@ -15,6 +15,7 @@ import {
 } from '../db.js';
 import { setBusinessMark } from '../people/business.js';
 import { byFrecency, noteOpen } from '../frecency.js';
+import { companyPage, listCompanies, removeWorksAt, worksAtOf } from '../companies.js';
 import { answerAsk, candidatesForName, canonicalPerson, listMerges, mergePeople, NODE_BASE, openAsks, personName, undoMerge } from '../people/identity.js';
 
 function profileLine(p: Person): string {
@@ -103,7 +104,9 @@ export const peopleTools: ToolDef[] = [
             ? '  (no interactions on file)'
             : interactions.map(interactionLine).join('\n');
           const notes = p.notes ? `\n  Notes: ${p.notes}` : '';
-          return `${profileLine(p)}${notes}\n${block}`;
+          let at = '';
+          try { const w = worksAtOf(p.id); if (w.length) at = `\n  Works at (from their email): ${w.map((c) => c.name).join(', ')}`; } catch { /* no companies yet */ }
+          return `${profileLine(p)}${notes}${at}\n${block}`;
         })
         .join('\n\n');
     },
@@ -321,6 +324,53 @@ export const peopleTools: ToolDef[] = [
       if ('error' in p) return p.error;
       setBusinessMark(p.id, !!business);
       return `${personName(p.id)} is ${business ? 'a business' : 'a person'} from now on.`;
+    },
+  },
+  {
+    definition: {
+      name: 'company_info',
+      description: 'The companies the owner deals with, filed from the email domains of people they wrote to (only with COMPANIES_ENABLED). With a name: that company and who works there. Without: the list, newest email first. USE WHEN: the owner asks who they know at a company, or which companies they deal with.',
+      input_schema: {
+        type: 'object' as const,
+        properties: { company: { type: 'string', description: 'A company name or domain. Leave out for the list.' } },
+      },
+    },
+    handler: async (input) => {
+      const { company } = input as { company?: string };
+      const rows = listCompanies(company ?? '');
+      if (!rows.length) return company ? `No company on file matching "${company}".` : 'No companies on file yet.';
+      if (company && rows.length <= 2) {
+        return rows.map((r) => {
+          const page = companyPage(r.id);
+          const who = page?.people.length ? page.people.map((p) => `${p.name} (#person:${p.id})`).join(', ') : 'nobody on file';
+          return `${r.name} (${r.domain}): ${r.line}. People: ${who}.`;
+        }).join('\n');
+      }
+      return rows.slice(0, 25).map((r) => `• ${r.name} (${r.domain}): ${r.line}`).join('\n');
+    },
+  },
+  {
+    definition: {
+      name: 'not_at_company',
+      description: 'The owner says someone does not work at a company the assistant filed them under. Takes them off it for good (the nightly rule never puts them back). Owner only.',
+      input_schema: {
+        type: 'object' as const,
+        properties: {
+          person: { type: 'string', description: 'A name or #person:N.' },
+          company: { type: 'string', description: 'The company name or domain.' },
+        },
+        required: ['person', 'company'],
+      },
+    },
+    handler: async (input, ctx) => {
+      if (!isOwner(ctx)) return NOT_OWNER;
+      const { person, company } = input as { person: string; company: string };
+      const p = onePerson(person);
+      if ('error' in p) return p.error;
+      const co = worksAtOf(p.id).filter((c) => c.name.toLowerCase().includes(company.trim().toLowerCase()) || listCompanies(company).some((r) => r.id === c.id));
+      if (co.length !== 1) return co.length ? `${personName(p.id)} is filed under ${co.map((c) => c.name).join(' and ')}. Which one?` : `${personName(p.id)} isn't filed under "${company}".`;
+      removeWorksAt(p.id, co[0].id);
+      return `Took ${personName(p.id)} off ${co[0].name}; it won't come back.`;
     },
   },
 ];

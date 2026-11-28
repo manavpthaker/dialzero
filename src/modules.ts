@@ -308,6 +308,8 @@ export const MODULES: ModuleSpec[] = [
       { key: 'FRECENCY_ENABLED', example: 'true', featureSwitch: { defaultOn: true }, description: 'false = stop ordering people by how often and how lately you deal with them (which Sam comes first). Order only; no AI usage. It keeps a 90-day log of the people you asked about.' },
       { key: 'PEOPLE_LINKING_ENABLED', example: 'true', featureSwitch: { defaultOn: true }, description: 'false = no nightly people pass (each phone, email and nickname to one person, new record entries linked to who they are with, stale links repaired). No AI usage; it never merges people on its own.' },
       { key: 'PEOPLE_LINKING_CRON', example: '40 3 * * *', description: 'When the nightly people pass runs, in your time zone.' },
+      { key: 'COMPANIES_ENABLED', example: 'false', featureSwitch: { defaultOn: false }, description: 'true = the nightly people pass also files people under the companies they work at, from their email domain, but only where you wrote to someone there in the last year (it reads your sent mail). It reads each new company\'s homepage once for its name (no AI usage). Off by default.' },
+      { key: 'COMPANIES_LOOKUPS_PER_NIGHT', example: '20', description: 'Most company homepages read for a name in one night.' },
       { key: 'CLEANUP_VOTES', example: '5', description: 'memory:statements --cleanup reads each set this many times and applies only what most runs agree on.' },
     ],
     deps: [],
