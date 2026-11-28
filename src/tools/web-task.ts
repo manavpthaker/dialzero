@@ -17,7 +17,7 @@ import { onePasswordReady, findLoginFor, loginSecrets, totpCode } from '../lib/o
 import { prepareWebTask, startWebTask, activeWebTaskRun, noteFillLoginTried, WEB_TASK_NOT_CONNECTED, type WebTaskPayload } from '../web-task.js';
 import { takeCode, takeLink, matchItem, answerItem } from '../jobs.js';
 import { bookingWindowOpen } from '../web-booking.js';
-import { browserTools, quietCommandInGroupTab } from './browser.js';
+import { browserTools, browserActionRaw, quietCommandInGroupTab } from './browser.js';
 
 export const webTaskTools: ToolDef[] = [
   {
@@ -158,7 +158,7 @@ export const enterOwnerCodeTool: ToolDef = {
   handler: async (input) => {
     const run = activeWebTaskRun();
     if (!run || !bookingWindowOpen()) return 'Refused: no website job is running.';
-    const browser = browserTools[0];
+    const browser = browserActionRaw;
     let host: string | null = null;
     try {
       const out = String(await browser.handler({ action: 'get_current_url' }, { groupKey: 'booking' }));

@@ -22,11 +22,14 @@ import {
 } from './db.js';
 import { parseNumEnv } from './lib/env.js';
 import { todayET } from './lib/time-et.js';
-import { bookingDeps, runBrowserSubAgent, abortBrowserRun, FORBIDDEN_SHARE, looksLikeCardNumber } from './web-booking.js';
+import { bookingDeps, runBrowserSubAgent, abortBrowserRun, FORBIDDEN_SHARE, looksLikeCardNumber, lastRunStop, lastRunHandOver, STOPPED_LINE, STOPPED_MID_LINE } from './web-booking.js';
+import { UNTRUSTED_RULE } from './lib/untrusted.js';
+import { regSiteOf } from './lib/reg-site.js';
+import { pagesSeenSince } from './browser-bridge.js';
 import { updateOwner, cleanUpdate, isInfraError } from './lib/job-updates.js';
 import { needsHands, showJobTab, withTakeover } from './lib/takeover.js';
 import { jobCheckIns, openJob, setJobProgress, waitOnOwner, finishJob, takeAnswer, registerJobKind, journal, type WaitNeed } from './jobs.js';
-import { getJob, getJobByRef, patchJob, markActionStopped } from './db.js';
+import { getJob, getJobByRef, getJournal, patchJob, markActionStopped, type JobRow } from './db.js';
 import { preferencesFor } from './lib/preferences.js';
 import { checkDone } from './lib/verify.js';
 import { siteRulePrompt } from './lib/site-rules.js';
@@ -95,6 +98,26 @@ export interface WebTaskResult {
   next_charge?: string;  // YYYY-MM-DD, the billing date that should no longer charge
   confirmation?: string;
   url?: string;
+}
+
+/** A guard's hand-over line ("… return needs_owner login: \"x wants a human check\"") as the run's result. */
+export function handOverResult(say: string): WebTaskResult {
+  const m = say.match(/needs_owner (login|info|decision|code|link):\s*"([^"]+)"/);
+  const text = (m?.[2] ?? say.replace(/^(?:HAND-OVER|STOPPED):\s*/, '').split(/ STOP now/)[0]).trim().slice(0, 300);
+  const need = (m?.[1] ?? 'info') as WaitNeed;
+  return { status: 'needs_owner', need, summary: text, ask: text };
+}
+
+/** The owner asked for a cart in their own words (an Instacart build counts): a cart may be filled, never paid. */
+export function ownerAskedForCart(p: WebTaskPayload | null | undefined): boolean {
+  if (!p || p.practice || !p.owner_request) return false;
+  return /\b(?:buy|order it|cart|bag|basket)\b/i.test(p.owner_request) || /instacart/i.test(p.site ?? '');
+}
+
+/** The owner asked, in their own words, to end a subscription they have: its billing pages may open (never pay).
+ * Only ending: a plan change can charge the card on file and has no "Cancel it" stop. */
+export function ownerManagesSubscription(p: WebTaskPayload | null | undefined): boolean {
+  return !!p && !p.practice && !!p.owner_request && /\b(?:cancel|unsubscribe|(?:end|stop) (?:my |the |our )?(?:subscription|membership|plan)|(?:turn off|stop) (?:the )?auto-?renew(?:al)?)\b/i.test(p.owner_request);
 }
 
 /** The sub-agent's last message must be one JSON object; anything else is a failure. */
@@ -183,7 +206,11 @@ Status rules:
 - Anything else you couldn't do yet (can't find the button, a click did nothing, the page is confusing) is "failed" with what you tried and what to try next. You'll be started again with that note, so the next run tries something different.
 
 Hard rules:
-- Billing often moves to another site or a pop-up (Stripe, Shopify, Paddle, Chargebee): follow it. When a click opens a new window you're told, and your tools switch to it.
+- Never choose what the owner didn't: if the task needs a pick they never made (a device, a model, a plan, a size, a color, a date, a quantity), don't choose one to go on. STOP and return needs_owner decision with their choices in "ask".
+- Prices: report only prices you saw on the page, each with what it's for (the plan, the item, monthly or one-time). A price from an earlier run or from memory is never reported as today's.
+- Stay on the job's own site. If billing or anything else moves to another site or a pop-up on another site, STOP and return needs_owner info saying where it went. When a click opens a new window on this site you're told, and your tools switch to it.
+${UNTRUSTED_RULE}
+- A dropdown: select_option with the choice's text (name the dropdown by its label, selector or snapshot index). If it says it's a custom one, click it open, take a snapshot, then click the choice by its text or index. Don't type into it or press arrow keys.
 - On any login page, try fill_login FIRST (their saved 1Password login). Never type an email or username yourself while fill_login might have one.
 - If a site offers to email/text a code or link instead of a password, choose the password option ("Use password instead", "Sign in with password") when fill_login has a login for the site.
 - Never click "forgot password", "forgot username/number", "reset", or "recover" links: they email or text the owner and change nothing for you. If fill_login can't sign in, return needs_owner login.
@@ -193,14 +220,21 @@ Hard rules:
 - NEVER pay, enter a card, or click a pay/upgrade button.
 - When cancelling: decline every offer to stay (discounts, free months, pausing, downgrading) unless NOTES says to take it. An offer to stay is never a reason to stop or ask, whatever TASK says. Keep going to the final cancel confirmation. If the only way to cancel is a phone call or chat with a person, STOP with status "blocked" and say so.
 - Never delete the account or its data unless TASK says to, in those words. Never change a password or email.
-- Don't create accounts. Don't do anything the task didn't ask for.
+- Don't create accounts. Don't do anything the task didn't ask for.${gateKindOf(p) === 'account' ? `
+- THIS CHANGE WAITS FOR THE OWNER'S GO: go up to the last step (decline offers to stay on the way), then STOP before the button that cancels, closes or deletes (Cancel subscription, Confirm cancellation, Yes cancel) and return needs_owner "decision" with the plan and price, the renewal date, the date access would end, what they'd lose, and how it's billed (card or PayPal), and an ask ending "Cancel it, or keep it?". Until they answer "Cancel it", that button is refused.` : ''}
 
 Your LAST message must be ONLY this JSON (no other text):
 {"status":"done|in_progress|needs_owner|blocked|failed","need":"code|link|login|decision (needs_owner only)","ask":"their one question (needs_owner only)","summary":"one or two short lines for the owner: what happened, and when it ends if it's a cancellation (for in_progress: what's done and what's left)","confirmation":"confirmation number or email mentioned, if shown","ends_on":"YYYY-MM-DD access ends, if a cancellation page shows it","next_charge":"YYYY-MM-DD the next billing date that should now not charge, if shown","url":"page you ended on"}
 Use "done" only when the page showed the task finished (e.g. "Your subscription has been cancelled").`;
 }
 
-interface RunState { runs: number; progress: string[]; nextAt: number; email?: string | null; lastAskAt?: number; infraWaits?: number }
+interface RunState {
+  runs: number; progress: string[]; nextAt: number; email?: string | null; lastAskAt?: number; infraWaits?: number;
+  /** "Done" runs the checker rejected in a row. */
+  doubted?: number;
+  /** How many times this job asked about the same wall (only the first is texted). */
+  wallAsks?: number;
+}
 
 function loadState(id: number): RunState {
   try {
@@ -220,6 +254,9 @@ const OWNER_NEEDED = /\b(log ?in|sign ?in|password|passcode|verification code|on
 export function needsOwner(summary: string): boolean { return OWNER_NEEDED.test(summary); }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const INFRA_MAX_WAITS = 24;
+// "Done" rejected this many runs in a row: stop and tell the owner it's unconfirmed. A job the checker rejected twice
+// in a row almost never passes later; more runs only read the same page again.
+const CHECK_STOP = () => parseNumEnv('WEB_TASK_CHECK_STOP', 3);
 const INFRA_WAIT_MS = () => parseNumEnv('WEB_TASK_INFRA_WAIT_MS', 10 * 60_000);
 /** The owner's question, with what got done first when the run says more than the question ("the request was submitted"). */
 function askWithProgress(r: WebTaskResult): string {
@@ -266,10 +303,11 @@ export async function runWebTask(actionId: number, p: WebTaskPayload): Promise<W
   const ref = `action:${actionId}`;
   let job = getJobByRef(ref);
   if (job?.status === 'waiting_on_you') { running.delete(actionId); return { status: 'needs_owner', summary: job.ask ?? 'waiting on the owner' }; }
-  const jobId = job && ['working', 'waiting_on_you'].includes(job.status) ? job.id : openJob('web_task', getAction(actionId)?.summary ?? p.task, ref);
+  const jobId = job && ['working', 'waiting_on_you'].includes(job.status) ? job.id : openJob('web_task', shortJobTitle(getAction(actionId)?.summary ?? p.task), ref);
   markActionExecuting(actionId);
   const st = loadState(actionId);
   let result: WebTaskResult = { status: 'failed', summary: 'Never started.' };
+  let unconfirmed: string | null = null;
   try {
     while (st.runs < MAX_RUNS()) {
       if (getAction(actionId)?.status === 'cancelled') return { status: 'failed', summary: 'cancelled' };
@@ -297,6 +335,11 @@ export async function runWebTask(actionId: number, p: WebTaskPayload): Promise<W
           // code never does (enter_owner_code types it from the job).
           job = getJob(jobId);
           const answered = takeAnswer(jobId);
+          // The owner's answer settles that question for every later run, not only the next one.
+          if (answered) {
+            st.progress = [...st.progress, `OWNER ANSWERED "${answered.ask.replace(/^\([^)]*\)\s*/, '').slice(0, 200)}": ${answered.answer} (this settles that question; don't ask it again)`].slice(-10);
+            saveState(actionId, st);
+          }
           if (st.email === undefined) {
             st.email = await emailLookup(brandsFor(p.site, null)).catch(() => null);
             saveState(actionId, st);
@@ -322,13 +365,23 @@ export async function runWebTask(actionId: number, p: WebTaskPayload): Promise<W
           // can queue for it; marking before the lock let one job's ending
           // clear another's sign-in tools mid-run).
           const mine = { actionId, jobId, codeHost: job?.code_host ?? null };
+          runStartedAt = Date.now();
           const out = await runBrowserSubAgent(`web-task #${actionId}`, webTaskPrompt(p, st.progress, extra), timeoutMs, {
+            live: () => getAction(actionId)?.status !== 'cancelled',
+            stopped: () => getAction(actionId)?.status === 'cancelled',
+            actionId,
+            info: { site: String(p.site ?? ''), cart: ownerAskedForCart(p), manage: ownerManagesSubscription(p) },
             onStart: () => { activeRun = mine; fillLoginTried = false; },
             onEnd: () => { if (activeRun === mine) activeRun = null; clearDesktop(); },
           });
           if (job?.waiting_for) patchJob(jobId, { waiting_for: null, ask: null, answer: null });
+          // Stopped in the middle of a click: say it can't be sure the click went through.
+          const ended = lastRunStop();
+          if (ended.stopped && ended.midStep && !p.practice) await d.notify(`${jobName(p)}: ${STOPPED_MID_LINE}`, `web-task:${actionId}:stopped`).catch(() => {});
+          // A hand-over that ended the run with no answer from the model: its own words decide.
+          const handOver = out === null && !ended.stopped ? lastRunHandOver() : null;
           result = out === null
-            ? { status: 'in_progress', summary: `A run hit the ${Math.round(timeoutMs / 60_000)}-min limit; check the page for what's done.` }
+            ? (handOver ? handOverResult(handOver) : { status: 'in_progress', summary: `A run hit the ${Math.round(timeoutMs / 60_000)}-min limit; check the page for what's done.` })
             : parseWebTaskResult(out);
           // A run that ran out of steps before writing its JSON isn't a wall:
           // carry on from the page it's on, with whatever it said last.
@@ -341,6 +394,7 @@ export async function runWebTask(actionId: number, p: WebTaskPayload): Promise<W
         }
       }
       journal(jobId, 'run', `Run ${st.runs}: ${result.status}: ${result.summary}${result.url ? ` (${result.url})` : ''}`);
+      if (result.status !== 'done') st.doubted = 0;
       // Stopped while that run was going: end quietly (they already know).
       if (getAction(actionId)?.status === 'cancelled') return { status: 'failed', summary: 'stopped' };
       // The assistant's own plumbing failed (AI credit ran out, rate limit, outage),
@@ -402,6 +456,19 @@ export async function runWebTask(actionId: number, p: WebTaskPayload): Promise<W
           result = { ...result, status: 'blocked', summary: `Practice run needed the owner (${need}): ${result.ask ?? result.summary}` };
           break;
         }
+        // The owner already had one sign-in ask and the wall is back: another try won't change it. Offer the other
+        // routes, once, and stop. Counted from the job's own record since its last run that got anywhere.
+        if (need === 'login' && signInAsksSinceProgress(jobId) >= 1) {
+          const signHost = (await hostReader().catch(() => null)) ?? String(p.site ?? '').replace(/^https?:\/\//, '').split('/')[0];
+          const raw = (regSiteOf(signHost) || signHost || 'The site').split('.')[0];
+          const ask = routeAsk(raw.charAt(0).toUpperCase() + raw.slice(1));
+          waitOnOwner(jobId, 'decision', ask);
+          st.runs = Math.max(0, st.runs - 1);
+          st.progress = [...st.progress, `Run ${st.runs} (paused for the owner): the sign-in wall again; offered email, call or drop`].slice(-10);
+          saveState(actionId, st);
+          if (askAllowed(st)) try { await d.notify(ask, `web-task:${actionId}:ask`); st.lastAskAt = Date.now(); saveState(actionId, st); } catch (err) { console.error('[web-task] could not ask the owner:', err); }
+          return { ...result, status: 'needs_owner', need: 'decision', ask };
+        }
         waitOnOwner(jobId, need, result.ask ?? result.summary, host);
         st.progress = [...st.progress, `Run ${st.runs} (paused for the owner): ${result.summary}`].slice(-10);
         st.runs = Math.max(0, st.runs - 1); // waiting on them doesn't use up a try
@@ -422,10 +489,12 @@ export async function runWebTask(actionId: number, p: WebTaskPayload): Promise<W
         // run's own word stands rather than looping on a job that may be finished.
         const v = !page.trim() ? { ok: true, why: 'page unreadable; not checked' } : await checkDone({
           kind: 'website', goal: p.task, claim: `${result.summary}${result.confirmation ? ` (confirmation: ${result.confirmation})` : ''}`,
-          evidence: `Final page (${result.url ?? 'url unknown'}):\n${page || '(could not read the page)'}`,
+          evidence: `Final page (${result.url ?? 'url unknown'}):\n${page || '(could not read the page)'}${earlierPages(runStartedAt, result.url)}${await downloadsEvidence(p.task)}`,
         });
         journal(jobId, 'check', v.ok ? `Verified: ${v.why}` : `NOT verified: ${v.why}`);
         if (!v.ok) {
+          st.doubted = (st.doubted ?? 0) + 1;
+          if (st.doubted >= CHECK_STOP()) { unconfirmed = v.why; break; }
           st.progress = [...st.progress, `Run ${st.runs} (said done, but the checker says not yet: ${v.why}): ${result.summary}`].slice(-10);
           saveState(actionId, st);
           result = { ...result, status: 'failed', summary: `Not confirmed yet: ${v.why}` };
@@ -446,10 +515,18 @@ export async function runWebTask(actionId: number, p: WebTaskPayload): Promise<W
         break;
       }
       if (result.status === 'failed' && sameWall(st.progress)) {
-        const ask = cleanUpdate(`${p.site.replace(/^https?:\/\//, '').replace(/\/.*$/, '')} keeps hitting the same wall: ${result.summary.replace(/\s*\(Not actually blocked[^)]*\)/, '')} Want me to email their support instead, or skip this part?`);
+        // One message, not a text each time: the first ask is texted; after that the job's question changes in
+        // place (whats_going_on and the check-in show it) and nothing more is sent.
+        st.wallAsks = (st.wallAsks ?? 0) + 1;
+        const tries = Math.max(failedRunsSinceProgress(jobId), st.runs);
+        const why = result.summary.replace(/\s*\(Not actually blocked[^)]*\)/, '');
+        const site = p.site.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+        const ask = cleanUpdate(st.wallAsks > 1
+          ? `${site}: tried ${tries} times, same problem: ${why} Want me to email their support instead, or skip this part?`
+          : `${site} keeps hitting the same wall: ${why} Want me to email their support instead, or skip this part?`);
         waitOnOwner(jobId, 'decision', ask);
         saveState(actionId, st);
-        if (askAllowed(st)) try { await d.notify(ask, `web-task:${actionId}:ask`); st.lastAskAt = Date.now(); saveState(actionId, st); } catch (err) { console.error('[web-task] could not ask the owner:', err); }
+        if (st.wallAsks === 1 && askAllowed(st)) try { await d.notify(ask, `web-task:${actionId}:ask`); st.lastAskAt = Date.now(); saveState(actionId, st); } catch (err) { console.error('[web-task] could not ask the owner:', err); }
         return { ...result, status: 'needs_owner', need: 'decision', ask };
       }
       // Real progress continues right away; a failure waits a few minutes first.
@@ -462,7 +539,14 @@ export async function runWebTask(actionId: number, p: WebTaskPayload): Promise<W
   }
 
   let text: string;
-  if (result.status === 'done') {
+  if (result.status === 'done' && unconfirmed !== null) {
+    // The run keeps saying done and the checker keeps saying it can't see it: say what it found, and that it's unproven.
+    const conf = result.confirmation ? ` (${result.confirmation})` : '';
+    text = `⚠️ ${jobName(p)}: ${result.summary}${conf} I couldn't confirm that from the page (${unconfirmed.replace(/\.$/, '')}), so check it if it matters.`;
+    const outcome = `Unconfirmed: ${result.summary}${conf}`;
+    markActionDone(actionId, { outcome, outcome_url: result.url ?? null, actual_cost_cents: 0 });
+    finishJob(jobId, 'done', outcome);
+  } else if (result.status === 'done') {
     const conf = result.confirmation ? ` (${result.confirmation})` : '';
     text = `✅ ${result.summary}${conf}`;
     markActionDone(actionId, { outcome: `${result.summary}${conf}`, outcome_url: result.url ?? null, actual_cost_cents: 0 });
@@ -552,16 +636,16 @@ export function setWebTaskCodeLookup(fn: typeof codeLookup | null): void {
 }
 
 let pageUrlReader: () => Promise<string | null> = async () => {
-  const { browserTools } = await import('./tools/browser.js');
-  const out = String(await browserTools[0].handler({ action: 'get_current_url' }, { groupKey: 'booking' }));
+  const { browserActionRaw } = await import('./tools/browser.js');
+  const out = String(await browserActionRaw.handler({ action: 'get_current_url' }, { groupKey: 'booking' }));
   try { return (JSON.parse(out) as { url?: string }).url ?? null; } catch { return null; }
 };
 /** Tests swap in a fake current page. */
 export function setWebTaskPageUrlReader(fn: (() => Promise<string | null>) | null): void { if (fn) pageUrlReader = fn; }
 
 let hostReader: () => Promise<string | null> = async () => {
-  const { browserTools } = await import('./tools/browser.js');
-  const out = String(await browserTools[0].handler({ action: 'get_current_url' }, { groupKey: 'booking' }));
+  const { browserActionRaw } = await import('./tools/browser.js');
+  const out = String(await browserActionRaw.handler({ action: 'get_current_url' }, { groupKey: 'booking' }));
   try { return new URL((JSON.parse(out) as { url?: string }).url ?? '').hostname; } catch { return null; }
 };
 /** The job tab's visible text, for the checker. */
@@ -571,9 +655,171 @@ let pageTextReader: () => Promise<string> = async () => {
   return String((r as { text?: unknown }).text ?? JSON.stringify(r)).slice(0, 8000);
 };
 export function setWebTaskPageTextReader(fn: (() => Promise<string>) | null): void { if (fn) pageTextReader = fn; }
+/** When the current run started: the checker reads the pages it saw since then. */
+let runStartedAt = 0;
+let pagesReader: (sinceMs: number) => Array<{ url: string; title: string; text: string }> = (since) => pagesSeenSince(since);
+export function setWebTaskPagesReader(fn: ((sinceMs: number) => Array<{ url: string; title: string; text: string }>) | null): void { pagesReader = fn ?? ((since) => pagesSeenSince(since)); }
+/** Other pages this run read (an account page, the cart), newest last, for the checker. */
+function earlierPages(sinceMs: number, finalUrl?: string): string {
+  if (!sinceMs) return '';
+  const pages = pagesReader(sinceMs).filter((x) => x.url !== finalUrl).slice(-4);
+  if (!pages.length) return '';
+  return `\n\nOther pages this run read on the way (read by the browser, not the run's own words):\n${pages.map((x) => `--- ${x.url}${x.title ? ` (${x.title})` : ''}\n${x.text.replace(/\s+/g, ' ').slice(0, 1500)}`).join('\n')}`;
+}
+/** The real Downloads listing, for the checker: a download never shows on the final page. */
+let downloadsReader: () => Promise<string> = async () => {
+  const { checkDownloadsTool } = await import('./tools/web-task.js');
+  return String(await checkDownloadsTool.handler({ hours: 24 }, { groupKey: 'booking' } as never));
+};
+export function setWebTaskDownloadsReader(fn: (() => Promise<string>) | null): void { if (fn) downloadsReader = fn; }
+async function downloadsEvidence(task: string): Promise<string> {
+  if (!/\bdownload|\bexport|\.pdf\b/i.test(task)) return '';
+  const list = await downloadsReader().catch(() => '');
+  return list ? `\n\nDownloads folder, read just now:\n${list}` : '';
+}
+
+/** The failed runs this job made since its last run that got anywhere. */
+function failedRunsSinceProgress(jobId: number): number {
+  let n = 0;
+  for (const r of getJournal(jobId, 400)) {
+    if (r.type !== 'run') continue;
+    if (/^Run \d+: (?:in_progress|done):/.test(r.detail ?? '')) break;
+    if (/^Run \d+: failed:/.test(r.detail ?? '')) n++;
+  }
+  return n;
+}
+/** The sign-in asks this job made since its last run that got anywhere. */
+function signInAsksSinceProgress(jobId: number): number {
+  let n = 0;
+  for (const r of getJournal(jobId, 200)) {
+    if (r.type === 'run' && /^Run \d+: (?:in_progress|done):/.test(r.detail ?? '')) break;
+    if (r.type === 'ask' && /^\(login\)/.test(r.detail ?? '')) n++;
+  }
+  return n;
+}
+
+/** The routes left when a sign-in can't happen. */
+export const ROUTE_ASK = /still won't let me past its sign-in/;
+export function routeAsk(site: string): string {
+  return `${site} still won't let me past its sign-in, so I'll stop trying it. Want me to email them instead, call them, or drop it?`;
+}
+/** The owner's pick from those routes, or null when they said something else ("I'm in": try the site again). */
+export function routePick(answer: string | null | undefined): 'email' | 'call' | 'drop' | null {
+  const a = (answer ?? '').trim();
+  if (/\b(drop|skip|stop|forget|leave it|never ?mind)\b/i.test(a) || /^no\b/i.test(a)) return 'drop';
+  if (/\bemail|e-mail|write\b/i.test(a)) return 'email';
+  if (/\b(call|phone|ring)\b/i.test(a)) return 'call';
+  return null;
+}
+/** The owner's answer to a same-wall ask says skip it (not "email them"). */
+export function skipsWall(answer: string | null | undefined): boolean {
+  const a = (answer ?? '').trim();
+  const skip = /\b(skip|stop|drop it|forget it|leave it|never ?mind)\b/i.test(a) || /^no\b/i.test(a);
+  const email = /^(yes|yeah|sure|ok(ay)?|do it|go ahead)\b/i.test(a) || (/\bemail\b/i.test(a) && !/\b(don'?t|do not|no|not)\b[^.]*\bemail/i.test(a));
+  return skip && !email;
+}
+
+/** One line for the job's title: no "1)" numbering, the first sentence or step, at most 80 characters on a word. */
+export function shortJobTitle(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim().replace(/^(?:\d+[.)]|step \d+[:.]?)\s*/i, '');
+  const first = flat.split(/(?<!\b(?:Dr|Mr|Mrs|Ms|St|vs|e\.g|i\.e))[.;](?=\s)|\s+\d+[.)]\s/)[0].trim();
+  const t = first.charAt(0).toUpperCase() + first.slice(1);
+  return t.length > 80 ? `${t.slice(0, 79).replace(/[\s,;:]+\S*$/, '')}…` : t;
+}
+
+// ── The last click of a cancel, close or delete waits for the owner's go ─────────────
+
+/** A job that cancels, closes or deletes something on the owner's account. Its last click waits for their Go. */
+export const ACCOUNT_CHANGE_TASK = /\b(cancel|unsubscribe|close|delete|terminate|end|deactivate|downgrade)\b[^.]{0,60}\b(subscription|plan|membership|account|service|auto.?renew(al)?|trial|line)\b|\bunsubscribe\b|\b(turn off|disable|stop)\b[^.]{0,20}\bauto.?renew/i;
+/** The button that makes that change. */
+export const ACCOUNT_FINAL_CLICK = /\b(cancel (my |your |the )?(subscription|plan|membership|account|auto.?renew(al)?|trial)|confirm (the )?cancell?ation|yes,? cancel|(finish|complete) cancell?ation|end (my |the )?(subscription|membership)|close (my |the )?account|delete (my |the )?account|deactivate|turn off auto.?renew(al)?|unsubscribe|confirm|continue to cancel)\b/i;
+/** Whether this job's final click waits. */
+export function gateKindOf(p: Pick<WebTaskPayload, 'task'>): 'account' | null {
+  return ACCOUNT_CHANGE_TASK.test(p.task ?? '') ? 'account' : null;
+}
+
+const APPROVE = /^\s*(cancel it|yes|confirm|go( ahead)?|do it)\b/i;
+const SAYS_NO = /^\s*(keep it|no\b|don'?t\b|stop\b|hold\b)/i;
+const MONEY = /\$\s?\d[\d,]*(?:\.\d{1,2})?/g;
+const amountsIn = (t: string) => new Set((t.match(MONEY) ?? []).map((x) => x.replace(/[\s,$]/g, '').replace(/\.0+$/, '')));
+
+/**
+ * The owner said Go ("Cancel it") to this job's final-step question, and it still stands: their Go holds for the rest
+ * of the job (a cancel-reason question can come next). It closes again when they say no later, or when a later
+ * final-step question names a price their Go didn't see. A "yes" to another question is never a Go.
+ */
+export function confirmGateOpen(jobId: number): boolean {
+  const rows = getJournal(jobId, 120); // newest first
+  const isGateAsk = (i: number) => rows[i]?.type === 'ask' && /\b(cancel it|cancel|close|delete)\b/i.test(rows[i].detail ?? '') && !/\boffer|discount|free months?|stay\b/i.test(rows[i].detail ?? '');
+  for (let a = 0; a < rows.length; a++) {
+    const r = rows[a];
+    if (r.type !== 'answer') continue;
+    if (SAYS_NO.test(r.detail ?? '')) return false;
+    if (!APPROVE.test(r.detail ?? '')) continue;
+    // The question this Go answered has to be a final-step one.
+    const q = rows.findIndex((x, i) => i > a && x.type === 'ask');
+    if (q < 0 || !isGateAsk(q)) continue;
+    const seen = amountsIn(rows[q].detail ?? '');
+    for (let i = 0; i < a; i++) {
+      if (!isGateAsk(i)) continue;
+      if ([...amountsIn(rows[i].detail ?? '')].some((x) => !seen.has(x))) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+/** The gate of the job running now while the owner hasn't said Go to it, else null. */
+export function closedGate(): 'account' | null {
+  const run = activeRun;
+  if (!run) return null;
+  let kind: 'account' | null = null;
+  try { kind = gateKindOf(JSON.parse(getAction(run.actionId)?.payload_json ?? '{}') as WebTaskPayload); } catch { kind = null; }
+  return kind && !confirmGateOpen(run.jobId) ? kind : null;
+}
+
+export const ACCOUNT_GATE_REFUSAL = 'Refused: this button changes the owner\'s account (cancels, closes or deletes), and they haven\'t said "Cancel it" yet. STOP here and return needs_owner "decision" with what you found: the plan and price, when it renews, the date access would end, what they would lose, and how it is billed (card or PayPal), with an ask ending "Cancel it, or keep it?". Retention offers are not the final button: decline those and keep going.';
 /** Tests swap in a fake page host. */
 export function setWebTaskHostReader(fn: (() => Promise<string | null>) | null): void {
   if (fn) hostReader = fn;
+}
+
+/**
+ * The owner's answer to two of a website job's own questions, handled here instead of resuming the run:
+ *   - "won't let me past its sign-in … email them, call them, or drop it?": drop ends the job; email or call ends it
+ *     and hands the assistant the next step (anything it sends or calls still goes through its normal tools);
+ *   - "keeps hitting the same wall … or skip this part?": skip ends it (running it again only asks again).
+ * Anything else (null) is an ordinary answer: the job picks back up.
+ */
+export function answerWebJob(job: JobRow, answer: string): string | null {
+  const actionId = Number(job.ref?.split(':')[1]);
+  const a = getAction(actionId);
+  if (!a) return null;
+  let p: WebTaskPayload;
+  try { p = JSON.parse(a.payload_json) as WebTaskPayload; } catch { return null; }
+  const end = (why: string, outcome: string) => {
+    markActionStopped(actionId, why);
+    deleteMemory(STATE_GROUP, `task_${actionId}`);
+    finishJob(job.id, 'done', outcome);
+    journal(job.id, 'answer', answer);
+  };
+  const site = String(p.site ?? '').replace(/^https?:\/\//, '').split('/')[0] || 'the site';
+  const pick = ROUTE_ASK.test(job.ask ?? '') ? routePick(answer) : null;
+  if (pick === 'drop') { end(`dropped by the owner: ${answer}`, 'Dropped at your word.'); return 'Dropped. Tell them in one short line.'; }
+  if (pick === 'email') {
+    end(`switched to emailing them: ${answer}`, 'Switched to emailing them.');
+    return `The owner wants to email ${site} instead of signing in there. Start it now with email_errand (owner_request = their exact words), asking them for: ${p.task}. Find the address on their contact page (web_search) if you don't have it. Tell them in one line what you sent or what you need.`;
+  }
+  if (pick === 'call') {
+    end(`switched to calling them: ${answer}`, 'Switched to calling them.');
+    return `The owner wants to call ${site} instead of signing in there. Start it now with call_now (owner_request = their exact words), goal: ${p.task}. Look up their support number and hours with web_search. Only say "calling" after call_now succeeds.`;
+  }
+  if (/keeps hitting the same wall|tried \d+ times, same problem/.test(job.ask ?? '') && skipsWall(answer)) {
+    const last = (loadState(actionId).progress.at(-1) ?? '').replace(/^Run \d+ \([^)]*\): /, '');
+    end(`skipped by the owner: ${answer}`, `Skipped at your word${last ? `. Last: ${last}` : '.'}`);
+    return 'Skipped; that job is closed. Tell them in one short line.';
+  }
+  return null;
 }
 
 registerJobKind('web_task', {
@@ -607,12 +853,14 @@ registerJobKind('web_task', {
   stop: (job) => {
     const actionId = Number(job.ref?.split(':')[1]);
     markActionStopped(actionId, 'stopped by the owner');
-    // Close the browser window now: every browser tool refuses, the run ends.
-    if (activeRun?.actionId === actionId) abortBrowserRun();
+    // Abort the run now: the model call in flight is cancelled, every browser tool refuses, the job's tab closes.
+    const wasRunning = activeRun?.actionId === actionId;
+    if (wasRunning) abortBrowserRun();
     deleteMemory(STATE_GROUP, `task_${actionId}`);
     finishJob(job.id, 'stopped', 'Stopped by the owner.');
-    return `Stopped: ${job.title.replace(/\.$/, '')}. Nothing more will happen there.`;
+    return wasRunning ? `${job.title.replace(/\.$/, '')}: ${STOPPED_LINE}` : `Stopped: ${job.title.replace(/\.$/, '')}. Nothing more will happen there.`;
   },
+  answer: (job, answer) => answerWebJob(job, answer),
 });
 
 export function startWebTaskRunner(): void {

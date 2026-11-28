@@ -51,7 +51,8 @@ export function buildScorecard(days = 7): Scorecard {
   const jobs = all<{ kind: string; status: string; c: number }>(
     `SELECT kind, status, COUNT(*) c FROM jobs WHERE kind IN ('web_task','booking') AND title NOT LIKE 'Practice%' AND created_at > datetime('now', ?) GROUP BY kind, status`, since);
   const jobCount = (st?: string) => jobs.filter((j) => !st || j.status === st).reduce((a, j) => a + j.c, 0);
-  n.web_started = jobCount(); n.web_done = jobCount('done'); n.web_failed = jobCount('failed');
+  n.web_unconfirmed = one<{ c: number }>(`SELECT COUNT(*) c FROM jobs WHERE kind IN ('web_task','booking') AND title NOT LIKE 'Practice%' AND status='done' AND outcome LIKE 'Unconfirmed:%' AND created_at > datetime('now', ?)`, since).c;
+  n.web_started = jobCount(); n.web_done = jobCount('done') - n.web_unconfirmed; n.web_failed = jobCount('failed');
   n.web_stopped = jobCount('stopped'); n.web_waiting = jobCount('waiting_on_you') + jobCount('working');
 
   // Calls: every real dial (practice and test calls left out), and three separate
@@ -101,7 +102,7 @@ export function buildScorecard(days = 7): Scorecard {
 
   const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : '—');
   const lines = [
-    `Website jobs: ${n.web_done} of ${n.web_started} finished (${pct(n.web_done, n.web_started)}); ${n.web_failed} failed, ${n.web_stopped} stopped, ${n.web_waiting} still open.`,
+    `Website jobs: ${n.web_done} of ${n.web_started} finished (${pct(n.web_done, n.web_started)}); ${n.web_unconfirmed ? `${n.web_unconfirmed} said done but unproven, ` : ''}${n.web_failed} failed, ${n.web_stopped} stopped, ${n.web_waiting} still open.`,
     `Calls: ${n.calls} dials; a person spoke on ${n.calls_reached}, ${getBotName()} wrapped up ${n.calls_wrapped}, ${n.calls_done} got the job done (${pct(n.calls_done, n.calls)}).${n.calls_phone_down ? ` ${n.calls_phone_down} lost to the phone link being down.` : ''}${n.reply_median_ms ? ` Typical reply delay ${(n.reply_median_ms / 1000).toFixed(1)}s.` : ''}${n.practice_calls ? ` Practice calls: ${getBotName()} stayed quiet on ${n.practice_clean} of ${n.practice_calls}.` : ''}${n.practice_scenes ? ` Practice line: ${n.practice_scenes_passed} of ${n.practice_scenes} scenes passed${failedScenes.length ? ` (failed: ${failedScenes.join(', ')})` : ''}.` : ''}`,
     `Checker: caught ${n.checker_caught} "done" that wasn't.`,
     `Asked you ${n.asks} question${n.asks === 1 ? '' : 's'}; ${n.texts} texts in all.`,

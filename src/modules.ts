@@ -548,6 +548,7 @@ export const MODULES: ModuleSpec[] = [
       { key: 'DOWNLOADS_DIR', description: 'Where Chrome saves downloads, so website jobs can confirm an export landed. Default ~/Downloads.' },
       { key: 'WEB_TASK_RETRY_GAP_MS', example: '180000', description: 'Wait after a run that did not work, before trying another way.' },
       { key: 'WEB_TASK_INFRA_WAIT_MS', example: '600000', description: 'Wait between retries when a website job paused because the AI service failed (out of credit, outage).' },
+      { key: 'WEB_TASK_CHECK_STOP', example: '3', description: 'A website job that says done this many runs in a row while the checker can\'t confirm it stops and tells the owner it\'s unconfirmed.' },
       { key: 'ACTIONS_REORDER_DRY_RUN', example: 'false', description: 'true = stop before the final "place order" click (practice mode).' },
       { key: 'BROWSER_UPLOAD_ROOTS', description: 'Comma list of folders the browser may upload files from. Blank = uploads off.' },
       { key: 'OP_SERVICE_ACCOUNT_TOKEN', secret: true, description: 'Optional: a read-only 1Password service account token, so website jobs can sign in with logins you put in one vault (the model never sees them). Blank = jobs ask you to log in.' },

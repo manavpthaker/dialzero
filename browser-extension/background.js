@@ -85,6 +85,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 async function handleAction(action, params) {
   switch (action) {
     case 'navigate':          return await doNavigate(params);
+    case 'describe_target':   return await doDescribeTarget(params);
+    case 'select_option':     return await doSelectOption(params);
+    case 'page_flags':        return await doPageFlags(params);
     case 'click':             return await doClick(params);
     case 'extract_text':      return await doExtractText(params);
     case 'get_page_source':   return await doGetPageSource(params);
@@ -114,14 +117,60 @@ async function handleAction(action, params) {
 
 // The assistant works in its own Chrome window, kept behind whatever the owner is doing.
 // Nothing here brings Chrome to the front or changes the tab the owner is looking at.
+//
+// 1.8.0: the assistant's window counts only while every tab in it is one the assistant opened (or one its pages
+// opened). Once the owner browses in it (their own window closed, so Chrome opened their tabs there), it's theirs:
+// the assistant makes a new one, and a tab it's told to load in another window is moved into its own first.
+let botTabCache = null;
+async function botTabs() {
+  if (!botTabCache) {
+    const { botTabs: ids } = await chrome.storage.session.get('botTabs');
+    botTabCache = new Set(Array.isArray(ids) ? ids : []);
+  }
+  return botTabCache;
+}
+async function rememberBotTab(id) {
+  const set = await botTabs();
+  if (set.has(id)) return;
+  set.add(id);
+  await chrome.storage.session.set({ botTabs: [...set] });
+}
+chrome.tabs.onCreated.addListener(async (tab) => {
+  // A pop-up or new tab one of the assistant's pages opened belongs to the assistant too.
+  if (tab.openerTabId && (await botTabs()).has(tab.openerTabId)) await rememberBotTab(tab.id);
+});
+chrome.webNavigation.onCreatedNavigationTarget.addListener(async (d) => {
+  if ((await botTabs()).has(d.sourceTabId)) await rememberBotTab(d.tabId);
+});
+chrome.tabs.onRemoved.addListener(async (id) => {
+  const set = await botTabs();
+  if (set.delete(id)) await chrome.storage.session.set({ botTabs: [...set] });
+});
+
 async function botWindowId() {
   const { botWindow } = await chrome.storage.session.get('botWindow');
   if (botWindow) {
-    try { const w = await chrome.windows.get(botWindow); if (w && w.type === 'normal') return w.id; } catch { /* closed */ }
+    try {
+      const w = await chrome.windows.get(botWindow, { populate: true });
+      const mine = await botTabs();
+      if (w && w.type === 'normal' && (w.tabs || []).every((t) => mine.has(t.id))) return w.id;
+    } catch { /* closed */ }
   }
   const w = await chrome.windows.create({ focused: false, state: 'normal', url: 'about:blank' });
+  for (const t of w.tabs || []) await rememberBotTab(t.id);
   await chrome.storage.session.set({ botWindow: w.id });
   return w.id;
+}
+
+/** Bring a tab the assistant is about to load into its own window (it may sit in the owner's window from before 1.8.0). */
+async function intoBotWindow(tab) {
+  const wid = await botWindowId();
+  if (tab.windowId !== wid) {
+    await chrome.tabs.move(tab.id, { windowId: wid, index: -1 });
+    tab = await chrome.tabs.get(tab.id);
+  }
+  await rememberBotTab(tab.id);
+  return tab;
 }
 
 /** Show a tab inside the assistant's window only (never the owner's): activating it there disturbs nothing. */
@@ -213,11 +262,13 @@ async function doUploadFile({ selector, base64, filename, mimeType, tabId }) {
 async function doNavigate({ url, tabId, newTab }) {
   if (!url) return { error: 'url is required' };
   let tab;
-  if (newTab) {
-    // In the assistant's own window, where making it the active tab disturbs nothing.
+  if (newTab || !tabId) {
+    // In the assistant's own window, where making it the active tab disturbs nothing. Never the owner's active tab:
+    // a navigate with no tab would load the page over whatever they were reading.
     tab = await chrome.tabs.create({ url, windowId: await botWindowId(), active: true });
+    await rememberBotTab(tab.id);
   } else {
-    tab = await getTab(tabId);
+    tab = await intoBotWindow(await getTab(tabId));
     await chrome.tabs.update(tab.id, { url });
   }
   const loadPromise = waitForTabLoad(tab.id, 20000);
@@ -424,13 +475,130 @@ async function clickSnapshotIndex(tab, index, guard) {
   return result;
 }
 
+// ── Naming a click before it runs (1.8.0): the control's role and name, read from the real element. By text: how
+// many visible controls match, so two matches are refused instead of guessed. Reads only. ──
+
+async function doDescribeTarget({ selector, text, index, x, y, tabId }) {
+  if (!tabId) return { role: null, name: '', count: 0 };
+  const tab = await chrome.tabs.get(tabId);
+  const entry = index != null ? (snapshotMaps.get(tab.id) || [])[Number(index)] : null;
+  const [{ result }] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id, frameIds: [entry ? entry.frameId : 0] },
+    func: (sel, txt, local, px, py) => {
+      const visible = (e) => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0.05; };
+      const nameOf = (el) => ((el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('title'))) || el.innerText || el.value || el.alt || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      const roleOf = (el) => (el.getAttribute && el.getAttribute('role')) || el.tagName.toLowerCase();
+      const find = (root, l) => { const hit = root.querySelector(`[data-bb-idx="${l}"]`); if (hit) return hit; for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { const h = find(e.shadowRoot, l); if (h) return h; } return null; };
+      let el = null, count = 0;
+      if (local != null) el = find(document, local);
+      else if (sel) el = document.querySelector(sel);
+      else if (px != null && py != null) el = document.elementFromPoint(px, py);
+      else if (txt) {
+        const want = txt.trim().toLowerCase();
+        // The same two steps doClick takes, so the name is the element the click will hit: a real control or a list
+        // choice whose text matches, else the smallest visible element holding the text.
+        const hits = [...document.querySelectorAll('a, button, [role="button"], input[type="submit"], [onclick], [role="option"], [role="menuitem"], [role="radio"], [role="tab"]')].filter((c) => visible(c) && nameOf(c).toLowerCase().includes(want));
+        count = hits.length; el = hits[0] || null;
+        if (!el) {
+          let best = null;
+          for (const c of document.querySelectorAll('body *')) {
+            if (c.children.length > 8) continue;
+            const t = (c.innerText || '').trim().toLowerCase();
+            if (!t.includes(want) || !visible(c)) continue;
+            if (!best || t.length < (best.innerText || '').trim().length) best = c;
+          }
+          if (best) { el = best; count = 1; }
+        }
+      }
+      if (el && el.closest) el = el.closest('a, button, [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="checkbox"], [role="radio"], input, select, label, summary') || el;
+      return el ? { role: roleOf(el), name: nameOf(el), count: count || 1 } : { role: null, name: '', count: 0 };
+    },
+    args: [selector || null, text || null, entry ? entry.local : null, x ?? null, y ?? null],
+  });
+  return result || { role: null, name: '', count: 0 };
+}
+
+// A real dropdown (<select>): pick the choice by its text and tell the page, the way a person's pick does. A custom
+// one says so, so the run opens it and clicks the choice instead.
+async function doSelectOption({ selector, text, index, option, tabId }) {
+  if (!option) return { error: 'option (the choice to pick) is required' };
+  const tab = await getTab(tabId);
+  const entry = index != null ? (snapshotMaps.get(tab.id) || [])[Number(index)] : null;
+  const [{ result }] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id, frameIds: [entry ? entry.frameId : 0] },
+    func: (sel, txt, local, want) => {
+      const norm = (t) => (t || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      let el = null;
+      if (local != null) el = document.querySelector(`[data-bb-idx="${local}"]`);
+      if (!el && sel) el = document.querySelector(sel);
+      if (!el && txt) {
+        const t = norm(txt);
+        for (const s of document.querySelectorAll('select')) {
+          const lab = norm((s.labels && s.labels[0] && s.labels[0].innerText) || s.getAttribute('aria-label') || s.name || '');
+          if (lab && lab.includes(t)) { el = s; break; }
+        }
+      }
+      if (el && el.tagName !== 'SELECT') el = el.querySelector('select') || (el.closest && el.closest('select')) || el;
+      if (!el) return { error: 'no dropdown found' };
+      if (el.tagName !== 'SELECT') return { error: 'not a real dropdown (a custom one): click it to open, then click the choice by its text', role: el.getAttribute('role') || el.tagName.toLowerCase() };
+      const w = norm(want);
+      const opts = [...el.options];
+      const o = opts.find((x) => norm(x.text) === w) || opts.find((x) => norm(x.text).includes(w)) || opts.find((x) => norm(x.value) === w);
+      if (!o) return { error: 'no such choice', choices: opts.map((x) => x.text.trim()).filter(Boolean).slice(0, 20) };
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+      el.focus();
+      setter.call(el, o.value);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      el.blur();
+      return { selected: o.text.trim(), name: norm((el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('aria-label') || el.name || '').slice(0, 80) };
+    },
+    args: [selector || null, text || null, entry ? entry.local : null, option],
+  });
+  return result || { error: 'no result' };
+}
+
+// ── Page flags (1.8.0): where the job's page is and whether it shows a bot check. Only these yes/no answers and the
+// address leave the page, never its fields or text. ──
+async function doPageFlags({ tabId }) {
+  if (!tabId) return { error: 'No job tab.' };
+  const tab = await chrome.tabs.get(tabId);
+  let flags = { password: false, captcha: false };
+  try {
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => ({
+      password: !!document.querySelector('input[type="password"]'),
+      // A challenge a person would have to solve, on screen. Invisible reCAPTCHA ("protected by reCAPTCHA") loads on
+      // many ordinary pages with only a hidden frame and a corner badge: that isn't a bot check.
+      captcha: (() => {
+        const shown = (el) => {
+          if (el.closest('.grecaptcha-badge')) return false;
+          // A checkbox or puzzle always draws a frame; a .g-recaptcha or data-sitekey button is invisible reCAPTCHA
+          // bound to a normal button, so only frames and PerimeterX's box count.
+          if (el.tagName !== 'IFRAME' && el.id !== 'px-captcha') return false;
+          const src = el.getAttribute('src') || '';
+          if (/[?&]size=invisible\b/.test(src)) return false;
+          const r = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          return r.width >= 60 && r.height >= 40 && cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0.1;
+        };
+        const els = document.querySelectorAll('iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare"], .g-recaptcha, .h-captcha, #px-captcha, [data-sitekey]');
+        for (const el of els) if (shown(el)) return true;
+        return /verify you are (a )?human|are you a robot|press (and|&) hold|unusual traffic/i.test((document.body && document.body.innerText || '').slice(0, 4000));
+      })(),
+    }) });
+    if (r && r.result) flags = r.result;
+  } catch (e) { /* a page scripts can't reach (chrome://, a PDF): no flags */ }
+  return { url: tab.url, title: tab.title, ...flags };
+}
+
 // ── screenshot: what the page looks like (for screens the DOM won't explain) ──
 
 async function doScreenshot({ tabId }) {
-  const tab = await getTab(tabId);
-  // DevTools captures the page itself, behind other windows and without focus; the visible-tab
-  // capture is the fallback, and only for a tab that's already showing.
-  const mine = await showInBotWindow(tab);
+  // The job's own tab only, captured by DevTools behind other windows. Never the visible-window capture: that can
+  // come back as the owner's own window, and the model would act on what it read there.
+  if (!tabId) return { error: 'No job tab. Open the job\'s site with navigate first.' };
+  const tab = await chrome.tabs.get(tabId);
+  await showInBotWindow(tab);
   let dataUrl = null;
   try {
     const shot = await Promise.race([
@@ -438,13 +606,8 @@ async function doScreenshot({ tabId }) {
       new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 8000)),
     ]);
     if (shot && shot.data) dataUrl = `data:image/jpeg;base64,${shot.data}`;
-  } catch { /* fall back below */ }
-  if (!dataUrl) {
-    const now = await chrome.tabs.get(tab.id);
-    if (!now.active) return { error: mine ? 'Could not capture the page.' : "That tab is in the background of the owner's window; screenshots don't switch their tabs." };
-    await sleep(300);
-    dataUrl = await chrome.tabs.captureVisibleTab(now.windowId, { format: 'jpeg', quality: 60 });
-  }
+  } catch { /* no picture */ }
+  if (!dataUrl) return { error: 'Could not capture the page. Use snapshot to read it.' };
   const [{ result: view }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => ({ w: innerWidth, h: innerHeight }) });
   // Scale to page (CSS) pixels so x,y read off the image are what click_at and
   // real_click expect, even on a 2x display.
@@ -471,6 +634,23 @@ async function doScreenshot({ tabId }) {
 const attached = new Map(); // tabId -> detach timer
 
 async function cdp(tabId, method, params = {}) {
+  try {
+    return await cdpOnce(tabId, method, params);
+  } catch (err) {
+    // Chrome won't let one extension debug a page holding another extension's frame, and a password manager's
+    // extension puts its menu in sign-in pages: take those frames out and try once more.
+    if (!/different extension/i.test(err.message || '')) throw err;
+    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: dropOtherExtensionFrames });
+    return await cdpOnce(tabId, method, params);
+  }
+}
+
+/** Runs in the page: takes out what other extensions added (their menus and frames), never the page's own. */
+function dropOtherExtensionFrames() {
+  document.querySelectorAll('iframe[src^="chrome-extension:"], com-1password-button, com-1password-menu, com-1password-notification').forEach((n) => n.remove());
+}
+
+async function cdpOnce(tabId, method, params) {
   if (!attached.has(tabId)) {
     await chrome.debugger.attach({ tabId }, '1.3');
   } else {

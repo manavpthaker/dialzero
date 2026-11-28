@@ -290,6 +290,114 @@ try {
     assert.ok(r.length > 0);
   });
 
+  const stubRuns = (replies: string[], prompts: string[] = []) => wb.setBookingDeps({
+    isConnected: () => true,
+    runBrowser: async (prompt) => { prompts.push(prompt); return replies.shift() ?? '{"status":"failed","summary":"nothing left"}'; },
+    notify: async (text, subject) => { told.push({ text, subject }); },
+    withLock: async (_l, fn) => fn(),
+    timeoutMs: 2000,
+  });
+  const restoreRuns = () => wb.setBookingDeps({
+    isConnected: () => connected,
+    runBrowser: async (prompt) => { lastPrompt = prompt; return browserReply; },
+    notify: async (text, subject) => { told.push({ text, subject }); },
+    withLock: async (_l, fn) => fn(),
+    timeoutMs: 2000,
+  });
+
+  await check('the checker rejects "done" 3 runs in a row: the job stops, says what it found and that it is unproven', async () => {
+    const { setDoneChecker } = await import('../src/lib/verify.js');
+    const evidence: string[] = [];
+    setDoneChecker(async (i) => { evidence.push(i.evidence); return { ok: false, why: 'the page shows no confirmation number.' }; });
+    wt.setWebTaskPageTextReader(async () => 'Thanks! Your file is ready.');
+    wt.setWebTaskDownloadsReader(async () => 'example-export.pdf (2 min ago)');
+    wt.setWebTaskPagesReader(() => [{ url: 'https://www.example.com/account', title: 'Account', text: 'Signed in as Alex Rivera. Plan: Basic.' }]);
+    const said = '{"status":"done","summary":"Downloaded the export as a PDF.","url":"https://www.example.com/done"}';
+    let runs = 0;
+    stubRuns([said, said, said, said, said]);
+    const inner = wb.bookingDeps().runBrowser;
+    wb.setBookingDeps({ ...wb.bookingDeps(), runBrowser: async (pr, sig) => { runs++; return inner(pr, sig); } });
+    const { id, done } = wt.startWebTask({ task: 'download my data export as a PDF', site: 'https://www.example.com' } as never, 'x', 'admin');
+    const r = await done;
+    assert.equal(runs, 3);
+    assert.equal(r.status, 'done');
+    assert.match(db.getAction(id)!.outcome ?? '', /^Unconfirmed: Downloaded the export/);
+    assert.match(told.at(-1)!.text, /^⚠️ .*couldn't confirm that from the page \(the page shows no confirmation number\), so check it/);
+    assert.match(evidence[0], /Downloads folder, read just now:\nexample-export\.pdf/);
+    assert.match(evidence[0], /Other pages this run read on the way[\s\S]*Plan: Basic/);
+    setDoneChecker(null); wt.setWebTaskPageTextReader(async () => ''); wt.setWebTaskPagesReader(null); wt.setWebTaskDownloadsReader(async () => '');
+    restoreRuns();
+  });
+
+  await check('the same wall again after a retry: the question changes in place, never a second text', async () => {
+    const wall = (n: number) => `{"status":"failed","summary":"The export button stays greyed out (try ${n}); nothing exported."}`;
+    stubRuns([wall(1), wall(2), wall(3), wall(4), wall(5), wall(6)]);
+    const { id, done } = wt.startWebTask({ task: 'export my history', site: 'https://www.example.com' } as never, 'Export my history.', 'admin');
+    await done;
+    const asks = () => told.filter((t) => t.subject === `web-task:${id}:ask`).length;
+    assert.equal(asks(), 1);
+    const job = db.getJobByRef(`action:${id}`)!;
+    // "Try again": the next wall updates the question, nothing more is sent.
+    db.patchJob(job.id, { status: 'working', waiting_for: null, ask: null, answer: null });
+    const again = await wt.runWebTask(id, { task: 'export my history', site: 'https://www.example.com' });
+    assert.equal(again.status, 'needs_owner');
+    assert.match(db.getJob(job.id)!.ask ?? '', /tried \d+ times, same problem/);
+    assert.equal(asks(), 1, 'still one text');
+    // "skip it" ends the job instead of running it again.
+    const { answerItem } = await import('../src/jobs.js');
+    assert.match(await answerItem('export my history', 'skip it'), /Skipped; that job is closed/);
+    assert.equal(db.getJob(job.id)!.status, 'done');
+    assert.equal(db.getAction(id)!.status, 'cancelled');
+    assert.ok(wt.skipsWall('no, skip it') && !wt.skipsWall('yes email them'));
+    restoreRuns();
+  });
+
+  await check('a sign-in wall a second time: one offer of email, call or drop; email hands the next step over', async () => {
+    const login = '{"status":"needs_owner","need":"login","ask":"Example Health wants you to sign in.","summary":"Sign-in page wants a code every time."}';
+    stubRuns([login, login]);
+    wt.setWebTaskHostReader(async () => 'portal.examplehealth.com');
+    const p = { task: 'download my last visit summary', site: 'https://portal.examplehealth.com' };
+    const { id, done } = wt.startWebTask(p as never, 'Download my last visit summary.', 'admin');
+    assert.equal((await done).need, 'login');
+    const job = db.getJobByRef(`action:${id}`)!;
+    db.patchJob(job.id, { status: 'working', waiting_for: null, ask: null, answer: null });
+    const second = await wt.runWebTask(id, p);
+    assert.equal(second.need, 'decision');
+    assert.match(second.ask!, /^Examplehealth still won't let me past its sign-in, so I'll stop trying it\. Want me to email them instead, call them, or drop it\?$/);
+    const { answerItem } = await import('../src/jobs.js');
+    const line = await answerItem('visit summary', 'email them');
+    assert.match(line, /email_errand \(owner_request = their exact words\)/);
+    assert.equal(db.getJob(job.id)!.status, 'done');
+    assert.equal(wt.routePick('call them instead'), 'call');
+    assert.equal(wt.routePick("I'm in now"), null);
+    wt.setWebTaskHostReader(async () => null);
+    restoreRuns();
+  });
+
+  await check('the owner\'s answer settles its question for every later run', async () => {
+    const prompts: string[] = [];
+    stubRuns(['{"status":"needs_owner","need":"decision","ask":"Which account, personal or work?","summary":"Two accounts."}', '{"status":"in_progress","summary":"Opened the personal account."}', doneJson], prompts);
+    const { id, done } = wt.startWebTask({ task: 'export my orders', site: 'https://www.example.com' } as never, 'Export my orders.', 'admin');
+    await done;
+    const { answerItem } = await import('../src/jobs.js');
+    db.default.prepare("UPDATE jobs SET status = 'stopped' WHERE status = 'waiting_on_you' AND ref != ?").run(`action:${id}`); // earlier tests' jobs
+    await answerItem('export my orders', 'personal');
+    await new Promise((r) => setTimeout(r, 400));
+    assert.ok(prompts.length >= 3);
+    for (const pr of prompts.slice(1)) assert.match(pr, /OWNER ANSWERED "Which account, personal or work\?": personal \(this settles that question; don't ask it again\)/);
+    restoreRuns();
+  });
+
+  await check('prompt: never picks what the owner didn\'t, prices only as seen, stays on the site; the job is named short', () => {
+    const pr = wt.webTaskPrompt({ task: 'look at how we add two lines', site: 'https://www.example.com' });
+    assert.match(pr, /Never choose what the owner didn't/);
+    assert.match(pr, /report only prices you saw on the page/);
+    assert.match(pr, /Stay on the job's own site/);
+    assert.doesNotMatch(pr, /follow it\./);
+    assert.equal(wt.shortJobTitle('1) In the dashboard, find the project with the files setting. Then set it to 50 MB.'), 'In the dashboard, find the project with the files setting');
+    assert.ok(wt.shortJobTitle('x'.repeat(200)).length <= 80);
+  });
+
   console.log(`\nWeb task tests passed: ${passed} checks.`);
 } finally {
   rmSync(tempRoot, { recursive: true, force: true });

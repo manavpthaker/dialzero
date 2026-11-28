@@ -12,7 +12,7 @@ export interface DoneCheck { ok: boolean; why: string }
 export interface DoneInput { kind: 'call' | 'website'; goal: string; claim: string; evidence: string }
 
 const RULES = `You check another assistant's work before it tells its boss a job is DONE.
-Verified only if the EVIDENCE shows the goal itself happened: a confirmation number or message, the page showing the new state (cancelled, registered, ordered), or the other person clearly agreeing to the specific thing (date/time/details) on the call. For a question, the actual answer was given.
+Verified only if the EVIDENCE shows the goal itself happened: a confirmation number or message, the page showing the new state (cancelled, registered, ordered), a Downloads folder listing showing the file, or the other person clearly agreeing to the specific thing (date/time/details) on the call. For a question, the actual answer was given.
 Judge only whether the RESULT in the goal was achieved, not how the assistant went about it (instructions in the goal about what to say, timing or wording are not part of the result).
 NOT verified: being told to do it somewhere else (a website, another number, email them), "we'll call you back", a promise without a time, a voicemail, the assistant's own claim with nothing in the evidence backing it, or evidence that's missing or cut off before the result.
 Reply with JSON only: {"verified": true|false, "why": "one short plain sentence"}`;

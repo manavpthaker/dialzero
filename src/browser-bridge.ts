@@ -31,6 +31,22 @@ let extensionSocket: WebSocket | null = null;
 const pending = new Map<string, PendingRequest>();
 let requestCounter = 0;
 
+/** Pages the browser read lately (url + text), so the checker can see what a run saw on its way, not only the page
+ *  it ended on (an account page read early, then a run that ended on search results). */
+const seenPages: Array<{ url: string; title: string; text: string; at: number }> = [];
+export function notePageSeen(result: unknown): void {
+  const r = result as { url?: unknown; title?: unknown; text?: unknown } | null;
+  if (!r || typeof r !== 'object' || typeof r.url !== 'string' || typeof r.text !== 'string' || r.text.trim().length < 40) return;
+  const i = seenPages.findIndex((p) => p.url === r.url);
+  if (i >= 0) seenPages.splice(i, 1);
+  seenPages.push({ url: r.url, title: typeof r.title === 'string' ? r.title : '', text: r.text.slice(0, 4000), at: Date.now() });
+  if (seenPages.length > 12) seenPages.shift();
+}
+/** Pages read since `sinceMs`, oldest first. */
+export function pagesSeenSince(sinceMs: number): Array<{ url: string; title: string; text: string }> {
+  return seenPages.filter((p) => p.at >= sinceMs).map(({ url, title, text }) => ({ url, title, text }));
+}
+
 export function startBrowserBridge(): void {
   if (wss) return;
 
@@ -102,6 +118,7 @@ export function startBrowserBridge(): void {
         req2.reject(new Error(result.error as string));
       } else {
         if (!req2.quiet) console.log(`[browser-bridge] ← ok ${JSON.stringify(result).slice(0, 200)}`);
+        notePageSeen(result);
         req2.resolve(result);
       }
     });
@@ -130,7 +147,12 @@ export function browserBridgeStarted(): boolean {
   return wss !== null;
 }
 
+/** Tests: a stand-in extension. Every command goes to it; nothing reaches Chrome. */
+let fakeExtension: ((action: string, params: Record<string, unknown>) => Promise<unknown>) | null = null;
+export function setFakeExtension(f: ((action: string, params: Record<string, unknown>) => Promise<unknown>) | null): void { fakeExtension = f; }
+
 export function isBrowserConnected(): boolean {
+  if (fakeExtension) return true;
   return extensionSocket !== null && extensionSocket.readyState === 1; // WebSocket.OPEN
 }
 
@@ -140,6 +162,7 @@ export function sendCommand(
   timeoutMs: number = DEFAULT_TIMEOUT,
   quiet = false,
 ): Promise<unknown> {
+  if (fakeExtension) return fakeExtension(action, params);
   return new Promise((resolve, reject) => {
     if (!isBrowserConnected()) {
       console.log(`[browser-bridge] REJECT ${action} — not connected (socket=${extensionSocket ? 'present' : 'null'}, ready=${extensionSocket?.readyState})`);

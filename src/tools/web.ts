@@ -1,3 +1,4 @@
+import { wrapUntrusted } from '../lib/untrusted.js';
 import { execFile } from 'child_process';
 import { lookup } from 'dns/promises';
 import { promisify } from 'util';
@@ -139,7 +140,7 @@ async function duckDuckGoSearch(query: string): Promise<string> {
   return results.length > 0 ? results.join('\n\n') : 'No search results found. Try a different query, or fetch_url a likely official site.';
 }
 
-export const webTools: ToolDef[] = [
+const rawWebTools: ToolDef[] = [
   {
     definition: {
       name: 'fetch_url',
@@ -209,3 +210,12 @@ export const webTools: ToolDef[] = [
     },
   },
 ];
+
+// A fetched page and search results are outside content, wrapped as data for any model.
+export const webTools: ToolDef[] = rawWebTools.map((t) => ({
+  ...t,
+  handler: async (input: Record<string, unknown>, context?: Parameters<ToolDef['handler']>[1]) => {
+    const out = await t.handler(input, context);
+    return typeof out === 'string' ? wrapUntrusted(t.definition.name === 'web_search' ? 'search' : 'web', out) : out;
+  },
+}));

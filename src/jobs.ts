@@ -28,6 +28,9 @@ const NO_CODE = /\b(didn[’']?t|did not|never|haven[’']?t|have not|no|not)\b.
 interface KindHooks {
   /** Pick the job back up after the owner answered. */
   resume?: (job: JobRow) => void;
+  /** An answer the kind handles itself (it closes the job, or hands the next step to the assistant): the line for the
+   * assistant, or null to store the answer and resume as usual. */
+  answer?: (job: JobRow, answer: string) => string | null;
   /** Stop it now. Returns one plain line for the owner. */
   stop?: (job: JobRow) => Promise<string> | string;
   /** The owner changed what they want mid-way ("make it 7:30"). Returns one plain line. */
@@ -265,6 +268,8 @@ export async function answerItem(whichText: string, answer: string): Promise<str
     return `Passed on. Tell them in one line that you're back on it (${m.item.title.replace(/\.$/, '')}).`;
   }
   const job = getJob(id)!;
+  const own = hooks[job.kind]?.answer?.(job, answer);
+  if (own != null) return own;
   // "Want me to call them instead?" is answered by a call, not by another email check
   // (2026-10-09: each "yes" re-ran the check, which asked again: 3 texts, no call).
   if (job.kind === 'email_thread' && /want me to call/i.test(job.ask ?? '')) {

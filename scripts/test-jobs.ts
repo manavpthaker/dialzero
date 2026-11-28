@@ -88,9 +88,9 @@ try {
       assert.doesNotMatch(prompt, /482913/, 'code never reaches the model');
       assert.match(prompt, /THE OWNER SENT THE CODE/);
       // The sub-agent calls enter_owner_code mid-run:
-      const { browserTools } = await import('../src/tools/browser.js');
-      const orig = browserTools[0].handler;
-      browserTools[0].handler = async (input) => {
+      const { browserActionRaw } = await import('../src/tools/browser.js');
+      const orig = browserActionRaw.handler;
+      browserActionRaw.handler = async (input) => {
         if (input.action === 'get_current_url') return JSON.stringify({ url: `https://${pageHost}/verify` });
         if (input.action === 'fill_input') { typed.push(String(input.value)); return '{"filled":true}'; }
         return orig(input);
@@ -99,7 +99,7 @@ try {
         assert.match(String(await enterCode.handler({ selector: '#code' }, ctx)), /Entered the code/);
         assert.match(String(await enterCode.handler({ selector: '#code' }, ctx)), /No code from the owner/, 'single use');
       } finally {
-        browserTools[0].handler = orig;
+        browserActionRaw.handler = orig;
       }
     };
     const msg = String(await answer.handler({ answer: 'its 482913' }, ctx));
@@ -123,10 +123,10 @@ try {
     replies = ['{"status":"failed","summary":"x"}'];
     let refusal = '';
     onRun = async () => {
-      const { browserTools } = await import('../src/tools/browser.js');
-      const orig = browserTools[0].handler;
-      browserTools[0].handler = async (input) => input.action === 'get_current_url' ? JSON.stringify({ url: 'https://evil.example.com/x' }) : orig(input);
-      try { refusal = String(await enterCode.handler({ selector: '#code' }, ctx)); } finally { browserTools[0].handler = orig; }
+      const { browserActionRaw } = await import('../src/tools/browser.js');
+      const orig = browserActionRaw.handler;
+      browserActionRaw.handler = async (input) => input.action === 'get_current_url' ? JSON.stringify({ url: 'https://evil.example.com/x' }) : orig(input);
+      try { refusal = String(await enterCode.handler({ selector: '#code' }, ctx)); } finally { browserActionRaw.handler = orig; }
     };
     void wt.runWebTask(id, base as never);
     await wait(100);
@@ -142,12 +142,13 @@ try {
     onRun = async () => {
       await wait(50);
       const out = String(await stop.handler({ which: 'cancel netflix' }, ctx));
-      assert.match(out, /Stopped: Cancel Netflix/);
+      assert.equal(out, 'Cancel Netflix: Stopped. The browser tab is closed.', 'the stop line');
       windowOpenDuringStop = wb.bookingWindowOpen();
     };
     const before = told.length;
     const { id, done } = wt.startWebTask({ task: 'cancel Netflix', site: 'netflix.com' } as never, 'Cancel Netflix.', 'admin');
     await done;
+    await wait(80); // the run returns the moment they say stop; the stub's own line runs a beat later
     onRun = null;
     assert.equal(windowOpenDuringStop, false, 'browser tools refuse from the moment they say stop');
     assert.equal(db.getAction(id)!.status, 'cancelled');
@@ -216,14 +217,14 @@ try {
     onRun = async (prompt) => {
       if (!/THE OWNER SENT THE CODE/.test(prompt)) return;
       assert.doesNotMatch(prompt, /777111/);
-      const { browserTools } = await import('../src/tools/browser.js');
-      const orig = browserTools[0].handler;
-      browserTools[0].handler = async (input) => {
+      const { browserActionRaw } = await import('../src/tools/browser.js');
+      const orig = browserActionRaw.handler;
+      browserActionRaw.handler = async (input) => {
         if (input.action === 'get_current_url') return JSON.stringify({ url: `https://${pageHost}/login` });
         if (input.action === 'fill_input') { typed.push(String(input.value)); return '{"filled":true}'; }
         return orig(input);
       };
-      try { await enterCode.handler({ selector: '#otp' }, ctx); } finally { browserTools[0].handler = orig; }
+      try { await enterCode.handler({ selector: '#otp' }, ctx); } finally { browserActionRaw.handler = orig; }
     };
     const { id, done } = wt.startWebTask(base as never, 'Cancel Plaud.', 'admin');
     const r = await done;

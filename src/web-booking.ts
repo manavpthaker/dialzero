@@ -14,8 +14,10 @@
 // calendar. The same actions row is the audit trail (kind 'booking').
 
 import { preferencesFor } from './lib/preferences.js';
+import { UNTRUSTED_RULE } from './lib/untrusted.js';
+import type { RunInfo } from './browse-guard.js';
 import {
-  proposeAction, confirmAction, markActionExecuting, markActionDone, markActionFailed,
+  proposeAction, confirmAction, markActionExecuting, markActionDone, markActionFailed, getAction,
   type Action,
 } from './db.js';
 import { isBrowserConnected } from './browser-bridge.js';
@@ -164,15 +166,52 @@ export function toET(iso: string): { date: string; time: string } | null {
 // ── The booking window (read by the booking-browser tools) ──────────────────
 
 let windowUntil = 0;
+/** The run holding the window is still wanted (its job wasn't stopped). Checked on every browser tool call. */
+let runLive: () => boolean = () => true;
+/** The run's own site and what the owner asked for (src/browse-guard.ts). */
+let runInfo: RunInfo | null = null;
+/** Which job's run last held the job tab (undefined: none yet); a different job's run closes it first. */
+let tabOwner: number | null | undefined;
+export function currentRunInfo(): RunInfo | null { return windowUntil > Date.now() ? runInfo : null; }
 
-/** Close the open browser run now (the owner said stop): every scoped browser tool refuses from here. */
+// Stop really stops. One AbortController per run: Stop aborts it, which cancels the model call in flight and ends
+// the loop; then the run's finally closes the job's tab.
+let runCtl: AbortController | null = null;
+let stepsInFlight = 0;
+let lastStop: { stopped: boolean; midStep: boolean } = { stopped: false, midStep: false };
+/** A browser step starting or ending (tools/web-booking.ts): Stop mid-step can't tell whether it went through. */
+export function noteStep(start: boolean): void { stepsInFlight = Math.max(0, stepsInFlight + (start ? 1 : -1)); }
+/** How the last run ended: stopped, and whether a step was in flight when it was. */
+export function lastRunStop(): { stopped: boolean; midStep: boolean } { return lastStop; }
+export const STOPPED_LINE = 'Stopped. The browser tab is closed.';
+export const STOPPED_MID_LINE = 'Stopped. Not sure the last step went through, so check the page if it matters.';
+
+/** Close the open browser run now (the owner said stop): every scoped browser tool refuses, and the run is aborted. */
 export function abortBrowserRun(): void {
   windowUntil = 0;
+  if (runCtl && !runCtl.signal.aborted) runCtl.abort();
 }
+
+/**
+ * A hand-over (a bot check, checkout, a page off the job's site): the window shuts so every tool refuses, but the run
+ * isn't a Stop. The model still writes its answer, and the reason is kept in case it doesn't.
+ */
+export function endBrowserWindow(reason: string): void {
+  windowUntil = 0;
+  lastHandOver = reason;
+}
+let lastHandOver: string | null = null;
+/** The last run's hand-over, when one ended it. */
+export function lastRunHandOver(): string | null { return lastHandOver; }
+/** True when the run that ended (or is ending) was stopped by the owner. */
+export function runWasStopped(): boolean { return lastStop.stopped || !!runCtl?.signal.aborted; }
 
 /** True only while a booking run holds the browser and its time box is open. */
 export function bookingWindowOpen(now = Date.now()): boolean {
-  return now < windowUntil;
+  if (now >= windowUntil) return false;
+  // Stopped mid-run: the window shuts on the very next tool call, whatever the model does next.
+  if (!runLive()) { windowUntil = 0; return false; }
+  return true;
 }
 
 export const PAYMENT_FIELD = /card|cc-?(num|number|exp|csc)|cvv|cvc|security.?code|expir|payment|billing|iban|routing/i;
@@ -194,6 +233,9 @@ export function paymentRefusal(input: Record<string, unknown>): string | null {
   }
   if (action === 'real_type' && looksLikeCardNumber(val)) {
     return 'Refused: that looks like a card number. Bookings never enter payment details. STOP and return status "blocked" saying the site wants a card.';
+  }
+  if (action === 'select_option' && (PAYMENT_FIELD.test(sel) || PAYMENT_FIELD.test(text))) {
+    return 'Refused: this is a card/payment field. Bookings never enter payment details. STOP and return status "blocked" saying the site wants a card.';
   }
   if (action === 'submit_form' && PAYMENT_FIELD.test(sel)) {
     return 'Refused: payment form. STOP and return status "blocked" saying the site wants a card.';
@@ -220,7 +262,9 @@ export const BOOKING_GROUP: GroupConfig = {
 export interface BookingDeps {
   isConnected: () => boolean;
   /** Runs the browser sub-agent and returns its final message. */
-  runBrowser: (prompt: string) => Promise<string>;
+  runBrowser: (prompt: string, signal?: AbortSignal) => Promise<string>;
+  /** Close the job's tab after a Stop (tests stub it). */
+  closeTab?: () => Promise<void>;
   createEvent: typeof createCalendarEventRaw;
   notify: (text: string, subject: string) => Promise<void>;
   withLock: <T>(label: string, fn: () => Promise<T>) => Promise<T>;
@@ -229,7 +273,7 @@ export interface BookingDeps {
 
 const defaultDeps: BookingDeps = {
   isConnected: isBrowserConnected,
-  runBrowser: async (prompt) => {
+  runBrowser: async (prompt, signal) => {
     // Dynamic: agent.ts → tools/index.ts → tools/web-booking.ts → here is a cycle.
     const { runAgent } = await import('./agent.js');
     const { getSystemUser } = await import('./lib/system-user.js');
@@ -241,6 +285,7 @@ const defaultDeps: BookingDeps = {
     return withLlmContext({ caller: 'web-job', lane: 'batch', groupKey: BOOKING_GROUP.key }, () => runAgent(BOOKING_GROUP, getSystemUser(), prompt, undefined, undefined, undefined, undefined, undefined, undefined, {
       maxTurns: BROWSER_MAX_TURNS,
       keepRecentToolOutputs: 4,
+      ...(signal ? { signal } : {}),
       finalTurnNote: 'You are out of steps for this run. Do NOT do anything else. Reply now with your final JSON. If the job is not finished, use status "in_progress" and make the summary a precise handoff for the next run: what is DONE (item by item, with names/counts), what is LEFT, and the exact page you are on. The next run starts from that page with only your summary.',
     }));
   },
@@ -278,6 +323,7 @@ How:
 3. Fill the form using ONLY the details above. Complete the reservation only when no payment is involved.
 
 Hard rules:
+${UNTRUSTED_RULE}
 - NEVER enter, select, or confirm a card, deposit, prepayment, or any payment. If the site requires a card to hold the booking, a deposit, or prepayment, STOP with status "blocked" and say what it wants.
 - If the site asks for anything not in the details above (account creation, a password, a code sent to the owner's phone, a CAPTCHA), STOP with status "blocked" and say what it needs.
 - Don't create accounts. Don't book twice. Don't cancel or change any existing booking.
@@ -301,19 +347,57 @@ const TIMEOUT = Symbol('timeout');
  * and returns the sub-agent's final message, or null when it ran out of time.
  * Throws on a browser error.
  */
+const STOPPED_RUN = Symbol('stopped');
+const closeJobTab = async () => (await import('./tools/browser.js')).releaseGroupTab('booking');
+
 export async function runBrowserSubAgent(
   label: string, prompt: string, timeoutMs: number,
-  hooks: { onStart?: () => void; onEnd?: () => void } = {},
+  hooks: {
+    onStart?: () => void; onEnd?: () => void;
+    /** The run is still wanted (checked every 0.3s and on every tool call). */
+    live?: () => boolean;
+    /** The owner's own Stop for this run (default: not live). */
+    stopped?: () => boolean;
+    /** The job's site and what the owner asked for (src/browse-guard.ts). */
+    info?: RunInfo;
+    /** The job this run belongs to: a different job's run starts in a fresh tab. */
+    actionId?: number;
+  } = {},
 ): Promise<string | null> {
   const d = deps;
   const out = await d.withLock(label, async () => {
-    // Inside the lock: only the run that actually holds the browser is "active".
+    // Inside the lock: only the run that actually holds the browser is "active". A run stopped while it waited for
+    // the lock never starts.
+    runLive = hooks.live ?? (() => true);
+    if (!runLive()) return null;
+    // The job tab is shared by every run: a different job's run starts clean, never on the last job's page.
+    const owner = hooks.actionId ?? null;
+    if (tabOwner !== undefined && tabOwner !== owner) await (d.closeTab ?? closeJobTab)().catch(() => {});
+    tabOwner = owner;
+    runInfo = hooks.info ? { ...hooks.info } : null;
     windowUntil = Date.now() + timeoutMs;
+    const ctl = new AbortController();
+    runCtl = ctl;
+    stepsInFlight = 0;
+    lastStop = { stopped: false, midStep: false };
+    lastHandOver = null;
+    const isStopped = hooks.stopped ?? (() => !runLive());
+    const watch = setInterval(() => { if (isStopped()) abortBrowserRun(); }, 300);
+    const stopped = new Promise<typeof STOPPED_RUN>((resolve) => ctl.signal.addEventListener('abort', () => resolve(STOPPED_RUN), { once: true }));
     hooks.onStart?.();
     try {
-      return await withTimeout(d.runBrowser(prompt), timeoutMs);
+      const res = await Promise.race([withTimeout(d.runBrowser(prompt, ctl.signal), timeoutMs), stopped]);
+      return res === STOPPED_RUN ? null : res;
     } finally {
+      clearInterval(watch);
+      const wasStopped = ctl.signal.aborted;
+      if (wasStopped) lastStop = { stopped: true, midStep: stepsInFlight > 0 };
       windowUntil = 0;
+      runLive = () => true;
+      runInfo = null;
+      runCtl = null;
+      // Stopped: the job's tab closes with it.
+      if (wasStopped) await (d.closeTab ?? closeJobTab)().catch(() => {});
       hooks.onEnd?.();
     }
   });
@@ -343,7 +427,12 @@ export async function runWebBooking(actionId: number, p: BookingPayload): Promis
     result = { status: 'failed', summary: "Chrome isn't connected on the mini." };
   } else {
     try {
-      const out = await runBrowserSubAgent(`web-booking #${actionId}`, bookingPrompt(p), d.timeoutMs);
+      const out = await runBrowserSubAgent(`web-booking #${actionId}`, bookingPrompt(p), d.timeoutMs, {
+        live: () => getAction(actionId)?.status !== 'cancelled',
+        actionId,
+        // A URL is the booking's site; a business name takes the first site the run opens (src/browse-guard.ts).
+        info: { site: /^https?:\/\/|^[a-z0-9-]+(\.[a-z0-9-]+)+(\/|$)/i.test(p.where ?? '') ? p.where : '' },
+      });
       result = out === null
         ? { status: 'failed', summary: `Ran out of time (${Math.round(d.timeoutMs / 60_000)} min) before it was booked.` }
         : parseBookingResult(out);

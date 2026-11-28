@@ -73,6 +73,7 @@
     "relationship:pulse:dry": "tsx scripts/relationship-pulse-dry.ts",
     "test:modules": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-modules.ts",
     "test:web-task": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-web-task.ts",
+    "test:web-safety": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-web-safety.ts",
     "test:site-rules": "tsx scripts/test-site-rules.ts",
     "test:desktop-task": "tsx scripts/test-desktop-task.ts",
     "test:speech-coach": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-speech-coach.ts",

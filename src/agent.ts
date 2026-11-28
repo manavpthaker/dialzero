@@ -80,6 +80,8 @@ export interface AgentRuntimeOverrides {
   turnId?: string;
   /** More tool turns for long sub-agent runs (browser jobs). Default MAX_TURNS. */
   maxTurns?: number;
+  /** Stop: aborting it cancels the model call in flight and ends the loop before the next turn. */
+  signal?: AbortSignal;
   /** A cheaper model for simple runs (follow-up checks). Default OPENAI_MODEL. */
   model?: string;
   /**
@@ -795,6 +797,7 @@ export async function runAgent(
   let toolsRan = 0;
   const toolsCalled = new Set<string>();
   for (let turn = 0; turn < maxTurns; turn++) {
+    if (runtimeOverrides?.signal?.aborted) break;
     const keepRecent = runtimeOverrides?.keepRecentToolOutputs ?? (desktopMode ? 8 : 0);
     if (keepRecent) compactOldToolOutputs(input, keepRecent);
     let result: Awaited<ReturnType<typeof createOpenAIResponse>>;
@@ -807,8 +810,10 @@ export async function runAgent(
         input,
         tools: toolDefs.length > 0 ? toolDefs : undefined,
         reasoningEffort: thinkingEnabled ? 'medium' : 'low',
+        ...(runtimeOverrides?.signal ? { signal: runtimeOverrides.signal } : {}),
       });
     } catch (err) {
+      if (runtimeOverrides?.signal?.aborted) break;
       // The budget can run out mid-loop: turn 1 was affordable, turn 8 was not.
       // Tools already ran and their side effects are real, so throwing here
       // would discard completed work and surface a raw error. Stop cleanly and

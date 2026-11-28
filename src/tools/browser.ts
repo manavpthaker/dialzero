@@ -3,9 +3,30 @@ import { basename, resolve as resolvePath } from 'path';
 import { sendCommand, isBrowserConnected } from '../browser-bridge.js';
 import type { ToolDef, ToolContext } from './index.js';
 import { saveFact } from '../db.js';
+import { wrapUntrusted } from '../lib/untrusted.js';
 
 // Track one tab per group so concurrent sessions don't collide
-const sessionTabs = new Map<string, number>();
+const sessionTabMap = new Map<string, number>();
+// Every tab a group opened (its own, and pop-ups its page opened). A job never reads or acts in any other tab: with
+// no tab id, Chrome would run the command in the tab in front, which is the owner's.
+const ownedTabs = new Map<string, Set<number>>();
+const sessionTabs = {
+  get: (g: string) => sessionTabMap.get(g),
+  set: (g: string, id: number) => { sessionTabMap.set(g, id); ownedTabs.set(g, (ownedTabs.get(g) ?? new Set()).add(id)); return sessionTabs; },
+  delete: (g: string) => sessionTabMap.delete(g),
+  has: (g: string) => sessionTabMap.has(g),
+};
+/** Is this tab one the group opened? */
+export function ownsTab(groupKey: string, tabId: number): boolean { return ownedTabs.get(groupKey)?.has(tabId) ?? false; }
+/** The group's own tab now, if it has one. */
+export function groupTab(groupKey: string): number | undefined { return sessionTabs.get(groupKey); }
+/** Close the group's tab and forget it (after a Stop, or before a different job's run). */
+export async function releaseGroupTab(groupKey: string): Promise<void> {
+  const tabId = sessionTabs.get(groupKey);
+  sessionTabs.delete(groupKey);
+  ownedTabs.delete(groupKey);
+  if (tabId && isBrowserConnected()) await sendCommand('close_tab', { tabId }, 8000, true).catch(() => {});
+}
 
 // upload_file path allowlist: only image files under BROWSER_UPLOAD_ROOTS
 // (comma-separated directories; empty = uploads disabled), so a path param can
@@ -81,7 +102,7 @@ async function navigateToUrl(url: string, groupKey: string): Promise<string> {
   }
 }
 
-export const browserTools: ToolDef[] = [
+const rawBrowserTools: ToolDef[] = [
   {
     definition: {
       name: 'browser_action',
@@ -96,6 +117,7 @@ Actions:
 - real_click: A REAL mouse click (index from snapshot, or x,y from screenshot). Use only when click/click_at did nothing: some pages ignore scripted clicks. Chrome shows a "being controlled" bar on the tab while it's used.
 - real_type: Type value with the real keyboard into whatever has focus (real_click the field first). For fields that ignore fill_input.
 - real_key: Press a real key: enter, tab, escape, backspace, space, arrowdown, arrowup.
+- select_option: Pick a choice in a real dropdown (<select>) by its visible text (option). Name the dropdown by selector, snapshot index, or its label as text. A custom dropdown says so: click it open, then click the choice.
 - set_files: Attach files to an upload (paths = absolute file paths). Give the file input's selector, or the upload button (index or selector); the file picker is handled for you, it never opens. Only files the owner gave for this job.
 - scroll: Scroll down/up/top/bottom (amount = screens, default 1). Scrolls the page's main list if it has one. Long lists load more as you scroll; snapshot again after.
 - extract_text: Extract text from elements by CSS selector
@@ -105,7 +127,7 @@ Actions:
 - submit_form: Submit a form by selector
 - wait_for_selector: Wait for an element to appear
 - get_current_url: Get active tab URL and title
-- list_tabs: List all open tabs
+- list_tabs: List this job's own tabs
 - switch_tab: Switch to a tab by ID
 - upload_file: Attach a file (image) to a hidden <input type=file> — how LinkedIn's composer takes media. First click the photo/media button so the file input exists, then call upload_file with that input's selector and the image's local PATH (e.g. the day's charter image PNG). Assistant reads the file. Params: selector, path (preferred) OR base64, optional filename/mimeType.
 
@@ -118,7 +140,7 @@ Logins: if the owner's password manager fills a login page, click its sign-in bu
             enum: [
               'navigate', 'click', 'extract_text', 'get_page_source',
               'fill_input', 'type_editor', 'submit_form', 'wait_for_selector',
-              'get_current_url', 'list_tabs', 'switch_tab', 'upload_file', 'snapshot', 'scroll', 'screenshot', 'click_at', 'real_click', 'real_type', 'real_key', 'set_files',
+              'get_current_url', 'list_tabs', 'switch_tab', 'upload_file', 'snapshot', 'scroll', 'screenshot', 'click_at', 'real_click', 'real_type', 'real_key', 'set_files', 'select_option',
             ],
             description: 'The browser action to perform',
           },
@@ -129,6 +151,7 @@ Logins: if the owner's password manager fills a login page, click its sign-in bu
           x: { type: 'number', description: 'For click_at: x in the last screenshot' },
           y: { type: 'number', description: 'For click_at: y in the last screenshot' },
           key: { type: 'string', description: 'For real_key: enter, tab, escape, backspace, space, arrowdown, arrowup' },
+          option: { type: 'string', description: 'For select_option: the choice to pick, by its visible text' },
           paths: { type: 'array', items: { type: 'string' }, description: 'For set_files: absolute paths of the files to attach' },
           direction: { type: 'string', enum: ['down', 'up', 'top', 'bottom'], description: 'For scroll' },
           amount: { type: 'number', description: 'Screens to scroll (for scroll, default 1)' },
@@ -182,6 +205,8 @@ Logins: if the owner's password manager fills a login page, click its sign-in bu
         if (bad) return `set_files refused: ${bad}`;
       }
 
+      // A tab id this group didn't open is the owner's: never read or act there.
+      if (typeof params.tabId === 'number' && !ownsTab(groupKey, params.tabId)) return `Refused: tab ${params.tabId} isn't this job's tab. Work only in the job's own tab.`;
       // Auto-inject the group's tab if no explicit tabId was provided
       if (!params.tabId && action !== 'list_tabs') {
         const existingTabId = sessionTabs.get(groupKey);
@@ -190,6 +215,9 @@ Logins: if the owner's password manager fills a login page, click its sign-in bu
         } else if (action === 'navigate') {
           // First navigation for this group — create a new tab
           params.newTab = true;
+        } else {
+          // With no tab of its own, a command would run in the tab in front (the owner's). Only ever its own tab.
+          return 'No tab for this job yet, so nothing was read or done. Open the job\'s site with navigate first.';
         }
       }
 
@@ -249,9 +277,10 @@ Logins: if the owner's password manager fills a login page, click its sign-in bu
 
           // Format list_tabs
           if (action === 'list_tabs' && r.tabs) {
-            const tabs = r.tabs as Array<{ id: number; title: string; url: string; active: boolean }>;
+            // Only this group's own tabs: the owner's tab titles and addresses never reach a model.
+            const tabs = (r.tabs as Array<{ id: number; title: string; url: string; active: boolean }>).filter((t) => ownsTab(groupKey, t.id));
             const lines = tabs.map(t => `${t.active ? '→ ' : '  '}[${t.id}] ${t.title}\n    ${t.url}`);
-            return `${r.count} tab(s):\n\n${lines.join('\n\n')}`;
+            return `${tabs.length} tab(s) of this job:\n\n${lines.join('\n\n')}`;
           }
 
           return JSON.stringify(result, null, 2);
@@ -335,3 +364,15 @@ Logins: if the owner's password manager fills a login page, click its sign-in bu
     },
   },
 ];
+
+/** browser_action without the page-data wrapper, for code that reads its JSON itself (never a model). */
+export const browserActionRaw: ToolDef = rawBrowserTools[0];
+
+// What a browser tool brings back is page content, so it goes to any model wrapped as data.
+export const browserTools: ToolDef[] = rawBrowserTools.map((t) => ({
+  ...t,
+  handler: async (input: Record<string, unknown>, context?: ToolContext) => {
+    const out = await t.handler(input, context);
+    return typeof out === 'string' ? wrapUntrusted('page', out) : out;
+  },
+}));
