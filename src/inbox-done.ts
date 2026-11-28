@@ -5,7 +5,7 @@
 //     (still, not, due, reminder, failed, declined, past due, scheduled, pending...);
 //   - the sender is the task's company, or a payment middleman (a payment processor) whose email names it;
 //   - the amounts agree when both have one.
-// INBOX_DONE=log (default) | on. log: nothing closes; one line waits for the next check-in, once per task: "Looks done:
+// INBOX_DONE=off (default: nothing new reaches the check-in until the owner turns it on) | log | on. log: nothing closes; one line waits for the next check-in, once per task: "Looks done:
 // <gist> (<sender>)", and the owner's "mark it done" (the mark_looks_done tool) closes the task as theirs. on: it closes
 // through src/items/close.ts as a rule's decision (never the owner's), the email as its evidence, when the evidence
 // holds and exactly one task matches; anything less sure still gets the Looks done line.
@@ -17,8 +17,8 @@ import { closeRef } from './items/close.js';
 import { itemsOn } from './items/follow-hook.js';
 import { taskStillOpenSql } from './items/open-work.js';
 
-export type InboxDoneMode = 'log' | 'on';
-export const inboxDoneMode = (): InboxDoneMode => ((process.env.INBOX_DONE ?? '').trim().toLowerCase() === 'on' ? 'on' : 'log');
+export type InboxDoneMode = 'off' | 'log' | 'on';
+export const inboxDoneMode = (): InboxDoneMode => { const v = (process.env.INBOX_DONE ?? '').trim().toLowerCase(); return v === 'on' ? 'on' : v === 'log' ? 'log' : 'off'; };
 export const SOURCE = 'inbox-done';
 
 export interface Sender { name: string; address: string }
@@ -189,7 +189,7 @@ const nameOf = (from: string) => from.replace(/\s*<[^>]*>?/g, '').replace(/"/g, 
 export function settleFromMail(mails: Mail[], o: { log?: (s: string) => void } = {}): SettleResult {
   const mode = inboxDoneMode();
   const out: SettleResult = { mode, checked: 0, matched: 0, closed: 0, suggested: 0, lines: [] };
-  if (!mails.length) return out;
+  if (mode === 'off' || !mails.length) return out;
   const tasks = db.prepare(`SELECT id, title FROM tasks WHERE status IN (${OPEN_TASK_STATUS.map(() => '?').join(',')}) AND ${taskStillOpenSql()}`).all(...OPEN_TASK_STATUS) as Array<{ id: number; title: string }>;
   const named = tasks.map((t) => ({ ...t, names: taskNames(t.title) })).filter((t) => t.names.length);
   if (!named.length) return out;

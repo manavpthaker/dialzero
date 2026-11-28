@@ -173,7 +173,7 @@ async function focusStep(rows: EmailRow[]): Promise<void> {
   } catch (err) { log(`email-focus failed: ${err instanceof Error ? err.message : err}`); }
 }
 
-/** New mail that shows an open task is done (src/inbox-done.ts, INBOX_DONE log | on). No model. */
+/** New mail that shows an open task is done (src/inbox-done.ts, INBOX_DONE off | log | on). No model. */
 function settleStep(rows: EmailRow[]): void {
   if (!rows.length || TEST_MODE) return;
   try {

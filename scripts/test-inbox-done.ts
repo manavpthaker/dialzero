@@ -1,6 +1,6 @@
 // Mail settles a task only with matching evidence (src/inbox-done.ts). An email that says the opposite ("still
 // needed", a reminder), comes from another company, or names another amount closes nothing; a payment processor's
-// email that names the task's company closes it as a rule's decision when INBOX_DONE=on; the default (log) never
+// email that names the task's company closes it as a rule's decision when INBOX_DONE=on; the default (off) does nothing and log never
 // closes: one "Looks done" line waits for the check-in, and "mark it done" closes the task as the owner's.
 // Isolated DB, made-up companies on .test domains; no mail is read, no model.
 //   npm run test:inbox-done
@@ -14,7 +14,7 @@ process.env.ASSISTANT_DB_PATH = join(dir, 'isolated.db');
 process.env.ASSISTANT_PROFILE_PATH = join(dir, 'no-profile.json');
 process.env.USER_OWNER_EMAIL = 'owner@example.test';
 delete process.env.ITEMS_ENABLED;
-process.env.INBOX_DONE = 'on'; // the closing rule's own checks run in on; the default is log (checked below)
+process.env.INBOX_DONE = 'on'; // the closing rule's own checks run in on; the default is off (checked below)
 
 const dbm = await import('../src/db.js');
 const db = dbm.default;
@@ -164,9 +164,9 @@ await check('INBOX_DONE=log: one Looks done line for the check-in (once per task
   } finally { process.env.INBOX_DONE = 'on'; }
 });
 
-await check('the default with no INBOX_DONE set is log: nothing closes from email until the owner turns it on', () => {
+await check('the default with no INBOX_DONE set is off: nothing closes or reaches the check-in until the owner turns it on', () => {
   const was = process.env.INBOX_DONE; delete process.env.INBOX_DONE;
-  try { assert.equal(done.inboxDoneMode(), 'log'); } finally { process.env.INBOX_DONE = was; }
+  try { assert.equal(done.inboxDoneMode(), 'off'); } finally { process.env.INBOX_DONE = was; }
   const src = readFileSync('src/inbox-done.ts', 'utf8');
   for (const w of ['openAIText', 'extractionComplete', 'haikuPrefilter']) assert.ok(!src.includes(w), `no model: ${w}`);
 });
