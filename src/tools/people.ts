@@ -14,6 +14,7 @@ import {
   type Interaction,
 } from '../db.js';
 import { setBusinessMark } from '../people/business.js';
+import { byFrecency, noteOpen } from '../frecency.js';
 import { answerAsk, candidatesForName, canonicalPerson, listMerges, mergePeople, NODE_BASE, openAsks, personName, undoMerge } from '../people/identity.js';
 
 function profileLine(p: Person): string {
@@ -55,7 +56,8 @@ function peopleByName(q: string, limit: number): Person[] {
   const out = new Map<number, Person>();
   try { for (const id of candidatesForName(q)) { const p = contactOf(id); if (p) out.set(p.id, p); } } catch { /* identity tables not ready */ }
   for (const p of peopleSearch(q, limit + 5)) { const k = contactOf(p.id) ?? p; out.set(k.id, k); }
-  return [...out.values()].slice(0, limit);
+  // The people the owner deals with most and most lately come first (src/frecency.ts); nothing is dropped for it.
+  return byFrecency([...out.values()], (p) => p.id).slice(0, limit);
 }
 /** One person from an id ("#person:12", "12") or a name that points at exactly one. */
 function onePerson(ref: string | number): { id: number } | { error: string } {
@@ -92,6 +94,7 @@ export const peopleTools: ToolDef[] = [
       }
       if (people.length === 0) people = peopleByName(q, limit ?? 3);
       if (people.length === 0) return `No people on file matching "${q}".`;
+      if (people.length === 1) noteOpen('person', people[0].id);
 
       return people
         .map((p) => {

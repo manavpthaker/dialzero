@@ -9,6 +9,7 @@
 // shown, and their page, for drafting and prep. Reflection never is.
 
 import db, { factsByPersonId, findPersonByPhone, getOpenTasks, getPersonById, getPersonHandles, peopleSearch, type Fact, type Person } from './db.js';
+import { byFrecency, noteOpen } from './frecency.js';
 import { normalizePhone } from './lib/phone.js';
 import { getTimezone } from './config.js';
 import { pageForPerson, renderPage } from './context-pages.js';
@@ -114,15 +115,16 @@ export function resolveWho(word: string): Who | { ambiguous: string[] } | null {
     return { name: item.name, person, item, handles: [...new Set([item.chatId, ...handles])] };
   }
   const alias = byAlias(word);
-  if (alias.length === 1) return { name: `${cap(word)} (${alias[0].name})`, label: cap(word), person: alias[0], handles: allHandles(alias[0].id) };
-  if (alias.length > 1) return { ambiguous: alias.map((p) => p.name) };
+  if (alias.length === 1) { noteOpen('person', alias[0].id); return { name: `${cap(word)} (${alias[0].name})`, label: cap(word), person: alias[0], handles: allHandles(alias[0].id) }; }
+  if (alias.length > 1) return { ambiguous: byFrecency(alias, (p) => p.id).map((p) => p.name) };
   const w = word.toLowerCase();
   // A name that starts with what the owner said ("Sam" → Sam Rivera), never one that merely contains it ("mom" → Jordan Momsen).
-  const hits = peopleSearch(word, 12).filter((p) => ` ${p.name.toLowerCase()}`.includes(` ${w}`));
+  // The people the owner deals with most and most lately first (src/frecency.ts): order only, never a pick.
+  const hits = byFrecency(peopleSearch(word, 12).filter((p) => ` ${p.name.toLowerCase()}`.includes(` ${w}`)), (p) => p.id);
   const exact = hits.filter((p) => p.name.toLowerCase() === w);
   const firstName = hits.filter((p) => p.name.toLowerCase().split(/\s+/)[0] === w);
   const pick = exact.length === 1 ? exact[0] : exact.length === 0 && firstName.length === 1 ? firstName[0] : hits.length === 1 ? hits[0] : null;
-  if (pick) return { name: pick.name, person: pick, handles: allHandles(pick.id) };
+  if (pick) { noteOpen('person', pick.id); return { name: pick.name, person: pick, handles: allHandles(pick.id) }; }
   const pool = exact.length ? exact : firstName.length ? firstName : hits;
   if (pool.length > 1) return { ambiguous: pool.slice(0, 4).map((p) => p.name) };
   return null;

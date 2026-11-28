@@ -95,6 +95,7 @@
     "test:omi-live": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-omi-live.ts",
     "test:memory": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-memory.ts",
     "test:identity": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-identity.ts",
+    "test:frecency": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-frecency.ts",
     "test:people-linking": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-people-linking.ts",
     "people:identity": "tsx scripts/people-identity.ts",
     "people:link": "tsx scripts/link-people.ts",

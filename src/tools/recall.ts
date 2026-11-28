@@ -6,6 +6,7 @@ import {
   getRecentMemory, searchIMessages,
   type Fact, type Person, type Task, type Interaction, type IMessageLogRow, type MemoryEntry,
 } from '../db.js';
+import { byFrecency } from '../frecency.js';
 import { getOwner, getProfileConfig } from '../config.js';
 import { buildIndex, search } from '../memory/search.js';
 import { untrusted } from '../memory/context-pack.js';
@@ -68,7 +69,7 @@ async function recordLines(subject: string, ownerAsked: boolean): Promise<string
 // Subject mode — pull everything across stores about one subject.
 function recallSubject(subject: string, record: string[] = []): string {
   const facts = dedupeFacts([...searchFactsBroad(subject, 12), ...factsAbout(subject, 12)]).slice(0, 12);
-  const people = peopleSearch(subject, 5);
+  const people = byFrecency(peopleSearch(subject, 8), (p) => p.id).slice(0, 5);
   const subjLower = subject.toLowerCase();
   const tasks = getOpenTasks().filter(
     (t) => t.title.toLowerCase().includes(subjLower) || (t.notes || '').toLowerCase().includes(subjLower)

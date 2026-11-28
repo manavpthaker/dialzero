@@ -305,6 +305,7 @@ export const MODULES: ModuleSpec[] = [
       { key: 'ASSISTANT_PLAYBOOKS_DIR', description: 'Extra folders of your own how-to files (comma list), on top of context/playbooks/. Each *.md, or each folder with a SKILL.md, is one playbook.' },
       { key: 'OWNER_EMAILS', description: 'Your other email addresses (comma list), so your own mail is never filed as someone else\'s. Your connected email account\'s own addresses count already.' },
       { key: 'OWNER_DOMAINS', description: 'Your own company or work domains (comma list, e.g. example.com): never turned into a company, and people there count as your side.' },
+      { key: 'FRECENCY_ENABLED', example: 'true', featureSwitch: { defaultOn: true }, description: 'false = stop ordering people by how often and how lately you deal with them (which Sam comes first). Order only; no AI usage. It keeps a 90-day log of the people you asked about.' },
       { key: 'PEOPLE_LINKING_ENABLED', example: 'true', featureSwitch: { defaultOn: true }, description: 'false = no nightly people pass (each phone, email and nickname to one person, new record entries linked to who they are with, stale links repaired). No AI usage; it never merges people on its own.' },
       { key: 'PEOPLE_LINKING_CRON', example: '40 3 * * *', description: 'When the nightly people pass runs, in your time zone.' },
       { key: 'CLEANUP_VOTES', example: '5', description: 'memory:statements --cleanup reads each set this many times and applies only what most runs agree on.' },
