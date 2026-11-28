@@ -12,7 +12,9 @@
 //                Contact rows themselves are never deleted here (that's the owner's address book)
 //   items        an item whose title, duties or history carry the words, or that is with a forgotten person, keeps its
 //                state but loses its words (title "(forgotten)", reasons and labels blanked, the person cleared), so the
-//                list never rebuilds it; evidence pointing at a forgotten record entry goes (src/items/store.ts)
+//                list never rebuilds it; its search index rows and vectors (src/items/search.ts) and its bank-alert
+//                proofs and its lines in the live ingest log go; evidence, item_episodes links and ingest log lines of a forgotten
+//                record entry go (src/items/store.ts)
 //   rules        learned rules that name the words (src/items/clear.ts): a stopped source and its strikes, the block
 //                log's lines, the own-mistakes rows; and the strikes and mistakes of the items forgotten above
 // First a preview with counts per store; nothing changes until the owner confirms.
@@ -170,7 +172,20 @@ export function applyForget(p: ForgetPlan): { facts: number; statements: number;
         db.prepare("UPDATE item_duties SET label = '(forgotten) ' || id, slots = '{}' WHERE item_id = ?").run(id);
         db.prepare("UPDATE item_events SET reason = '(forgotten)', data = NULL WHERE item_id = ?").run(id);
         db.prepare('DELETE FROM item_labels WHERE item_id = ?').run(id);
-        if (hasTable('item_search')) db.prepare('DELETE FROM item_search WHERE item_id = ?').run(id);
+        if (hasTable('item_search')) {
+          const rows = db.prepare('SELECT id, ref FROM item_search WHERE item_id = ?').all(id) as Array<{ id: number; ref: string }>;
+          if (hasTable('item_search_fts')) for (const r of rows) db.prepare('DELETE FROM item_search_fts WHERE rowid = ?').run(r.id);
+          for (const t of (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'item_search_vec_%'").all() as Array<{ name: string }>)) for (const r of rows) db.prepare(`DELETE FROM ${t.name} WHERE ref = ?`).run(r.ref);
+          db.prepare('DELETE FROM item_search WHERE item_id = ?').run(id);
+        }
+        if (hasTable('item_proofs')) db.prepare('DELETE FROM item_proofs WHERE claimed_by = ?').run(id);
+      }
+      if (hasTable('item_proofs')) for (const k of p.identityKeys) if (k.startsWith('node:')) db.prepare('DELETE FROM item_proofs WHERE person = ?').run(`people:${k.slice(5)}`);
+      if (hasTable('item_episodes')) for (const id of p.episodeIds) db.prepare('DELETE FROM item_episodes WHERE episode_id = ?').run(id);
+      // The live ingest log (src/items/ingest-live.ts) keeps what each signal did, with titles: those lines go too.
+      if (hasTable('ingest_live_log')) {
+        for (const ref of p.episodeRefs) db.prepare('DELETE FROM ingest_live_log WHERE ref = ?').run(ref);
+        for (const id of p.itemIds ?? []) db.prepare("UPDATE ingest_live_log SET steps_json = NULL WHERE instr(steps_json, ?) > 0").run(`"item":"${id}"`);
       }
       // Evidence that points at a forgotten record entry goes with it.
       for (const id of p.episodeIds) db.prepare('DELETE FROM item_evidence WHERE episode_id = ?').run(id);

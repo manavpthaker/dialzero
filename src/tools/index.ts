@@ -23,6 +23,7 @@ import { researchTools } from './research.js';
 import { travelTools } from './travel.js';
 import { webTaskTools, checkDownloadsTool, enterOwnerCodeTool, openSignInLinkTool, desktopTool, fillLoginTool, fill2faTool } from './web-task.js';
 import { jobTools } from './jobs.js';
+import { itemSearchTools } from './items-search.js';
 import { followupTools } from './followups.js';
 import { wakeUpTools } from './wakeup.js';
 import { receptionTools } from './reception.js';
@@ -110,7 +111,7 @@ export const toolRegistry: Record<string, ToolDef[]> = {
   messages: messagesTools,
   recall: recallTools,
   // Split by feature module (src/modules.ts) so each can be switched off alone.
-  actions: [...actionTools, ...sendNowTools, ...jobTools, ...followupTools, ...familyRequestOwnerTools],
+  actions: [...actionTools, ...sendNowTools, ...jobTools, ...itemSearchTools, ...followupTools, ...familyRequestOwnerTools],
   errands: [...errandTools, ...wakeUpTools, ...receptionTools],
   'web-booking': [...webBookingTools, ...webTaskTools, ...instacartCartTools, ...rideTools],
   // Only the booking sub-agent (web-booking.ts BOOKING_GROUP) gets these.
