@@ -22,6 +22,8 @@ import {
   setMemory,
 } from '../src/db.js';
 import { pushTaskToGoogle } from '../src/sync/tasks-sync.js';
+import { personLines, personalGuests, titlePeople } from '../src/lib/prep-people.js';
+import { getPersonById } from '../src/db.js';
 
 // Tier 1 Phase 4: Meeting Prep + Debrief Daemon.
 //
@@ -79,6 +81,12 @@ interface MeetingState {
   end: string;
   attendees: string[];
   external_attendees: string[];
+  /** A personal event: guests on personal mail or people named in the title, prepped from what's saved about them. No debrief. */
+  personal?: boolean;
+  /** The personal event's end was logged as a contact with each person (their last_contact). */
+  contact_logged?: boolean;
+  /** Saved people the title names. */
+  person_ids?: number[];
   location?: string | null;
   prep_sent: boolean;
   prep_sent_at?: string;
@@ -121,7 +129,8 @@ async function saveState(state: DaemonState): Promise<void> {
     log('saveState skipped (TEST MODE)');
     return;
   }
-  const tmp = STATE_PATH + '.tmp';
+  // tick and pollTranscripts can save at once; one shared .tmp made the second rename fail (ENOENT).
+  const tmp = `${STATE_PATH}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(state, null, 2), 'utf-8');
   renameSync(tmp, STATE_PATH);
 }
@@ -185,15 +194,26 @@ async function gatherRecentEmails(emails: string[]): Promise<string> {
   }
 }
 
+/** For a personal event with no guests: each person the title names, and what's saved about them. */
+function titlePeopleContext(meeting: MeetingState): string {
+  if (!meeting.personal || TEST_MODE) return '';
+  return (meeting.person_ids ?? [])
+    .map((id) => getPersonById(id))
+    .filter((p): p is NonNullable<typeof p> => !!p)
+    .map((p) => `## ${p.name}\n${personLines(p).map((l) => `  - ${l}`).join('\n') || '  (nothing on file)'}`)
+    .join('\n\n');
+}
+
 async function runPrep(meeting: MeetingState, state: DaemonState): Promise<void> {
   log(`prep start event=${meeting.event_id} (${meeting.summary})`);
-  const attendeeContext = await gatherAttendeeContext(meeting.external_attendees);
-  const recentEmails = await gatherRecentEmails(meeting.external_attendees);
+  const attendeeContext = [meeting.external_attendees.length ? await gatherAttendeeContext(meeting.external_attendees) : '', titlePeopleContext(meeting)].filter(Boolean).join('\n\n');
+  const recentEmails = meeting.external_attendees.length ? await gatherRecentEmails(meeting.external_attendees) : '(none)';
+  const named = (meeting.person_ids ?? []).map((id) => getPersonById(id)?.name).filter(Boolean);
 
-  const prompt = `You are composing a meeting prep brief for the owner. He has an external meeting starting at ${meeting.start}.
+  const prompt = `You are composing a meeting prep brief for the owner. They have ${meeting.personal ? 'a personal meeting' : 'an external meeting'} starting at ${meeting.start}.
 
 Meeting: ${meeting.summary}
-${meeting.location ? `Location: ${meeting.location}\n` : ''}External attendees: ${meeting.external_attendees.join(', ')}
+${meeting.location ? `Location: ${meeting.location}\n` : ''}${meeting.personal ? 'With' : 'External attendees'}: ${[...meeting.external_attendees, ...named].join(', ')}
 
 Attendee context from the second brain:
 ${attendeeContext || '(none on file)'}
@@ -486,8 +506,16 @@ async function tick(): Promise<void> {
   for (const ev of events) {
     if (!ev.id) continue;
     const attendees = (ev.attendees ?? []).map((a) => a.email).filter((e): e is string => !!e);
-    const external = attendees.filter(isExternal);
-    if (external.length === 0) continue;
+    let external = attendees.filter(isExternal);
+    // Personal: friends on personal mail, or no guests but a name in the title ("Coffee with Jordan", "Dr Morgan").
+    let personal = false;
+    let personIds: number[] = [];
+    if (external.length === 0 && !TEST_MODE && !/^\W*📦|^delivery\b/i.test(ev.summary ?? '')) {
+      external = personalGuests(ev.attendees);
+      personIds = external.length ? [] : titlePeople(ev.summary ?? '').map((p) => p.id);
+      personal = external.length > 0 || personIds.length > 0;
+    }
+    if (external.length === 0 && personIds.length === 0) continue;
 
     const startStr = ev.start?.dateTime || ev.start?.date;
     const endStr = ev.end?.dateTime || ev.end?.date;
@@ -502,10 +530,12 @@ async function tick(): Promise<void> {
         end: endStr,
         attendees,
         external_attendees: external,
+        ...(personal ? { personal: true, person_ids: personIds } : {}),
         location: ev.location ?? null,
         prep_sent: false,
-        debrief_triggered: false,
-        debrief_sent: false,
+        // A personal event has no Meet transcript to wait for.
+        debrief_triggered: personal,
+        debrief_sent: personal,
       };
       state.meetings[ev.id] = meeting;
       log(`upserted event=${ev.id} (${meeting.summary}); external=${external.join(',')}`);
@@ -515,6 +545,7 @@ async function tick(): Promise<void> {
       meeting.end = endStr;
       meeting.attendees = attendees;
       meeting.external_attendees = external;
+      if (personal) meeting.person_ids = personIds;
       meeting.location = ev.location ?? null;
     }
 
@@ -530,6 +561,16 @@ async function tick(): Promise<void> {
     }
 
     const msSinceEnd = now - endMs;
+    if (meeting.personal && !meeting.contact_logged && msSinceEnd >= 0 && !TEST_MODE) {
+      // No debrief for a personal event, so log the contact here: it updates their last_contact.
+      const ids = new Set<number>(meeting.person_ids ?? []);
+      for (const e of meeting.external_attendees) { const p = findPersonByEmail(e); if (p) ids.add(p.id); }
+      for (const id of ids) {
+        try { addInteraction({ person_id: id, channel: 'calendar', summary: `Met: ${meeting.summary}`, ref: meeting.event_id, occurred_at: meeting.end }); }
+        catch (err) { log(`personal: addInteraction failed for person ${id}: ${err instanceof Error ? err.message : err}`); }
+      }
+      meeting.contact_logged = true;
+    }
     if (!meeting.debrief_triggered && msSinceEnd >= DEBRIEF_DELAY_MS) {
       meeting.debrief_triggered = true;
       meeting.debrief_poll_started_at = new Date().toISOString();

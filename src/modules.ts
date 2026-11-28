@@ -413,7 +413,7 @@ export const MODULES: ModuleSpec[] = [
   {
     id: 'meetings',
     title: 'Meeting prep',
-    description: 'Before meetings with outside people it sends you a short brief, and afterwards asks how it went.',
+    description: 'Before meetings it sends you a short brief: with outside people (and afterwards asks how it went), and with friends and other personal contacts, from what it knows about them.',
     defaultEnabled: false,
     daemons: ['meeting-daemon'],
     launchd: ['meeting-daemon'],
