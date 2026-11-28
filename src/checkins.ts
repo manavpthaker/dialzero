@@ -110,9 +110,41 @@ export interface CheckinDeps {
   send: (to: string, text: string) => Promise<void>;
   target: () => string | null | undefined;
   compose: (slot: CheckinSlot, material: string) => Promise<string | null>;
+  /** Morning only: what the daily checks found broken (capability-health.ts), led with. */
+  health?: () => Promise<string[]>;
 }
 
-const defaultDeps: CheckinDeps = { send: sendMessage, target: getDefaultRecipient, compose: composeCheckin };
+/**
+ * The daily quick checks (AI accounts, email coming in), then the red lines and excuses. Isolated tests read what's
+ * recorded and make no network calls.
+ */
+async function morningHealth(): Promise<string[]> {
+  try {
+    const h = await import('./capability-health.js');
+    if (!(process.env.ASSISTANT_DB_PATH && !process.env.HEALTH_CHECK_LIVE)) {
+      await Promise.race([h.quickChecks().catch(() => []), new Promise((r) => setTimeout(r, 40_000))]);
+    }
+    return [...h.redLines(), ...h.excusedLines()];
+  } catch (err) {
+    console.error('[checkin] health checks failed:', err);
+    return [];
+  }
+}
+
+const defaultDeps: CheckinDeps = { send: sendMessage, target: getDefaultRecipient, compose: composeCheckin, health: morningHealth };
+
+/** Red lines first: "🔴 Not working right now" plus up to three short lines, ahead of the composed check-in. */
+export function withHealth(text: string | null, lines: string[]): string | null {
+  const shown = lines.slice(0, 3).map((l) => `- ${l.length > 150 ? `${l.slice(0, 147)}...` : l}`);
+  if (!shown.length) return text;
+  const head = `🔴 Not working right now:\n${shown.join('\n')}`;
+  return trimToLines(text ? `${head}\n\n${text}` : head, CHECKIN_MAX_CHARS);
+}
+
+async function noteCheckin(slot: CheckinSlot, ok: boolean, detail = ''): Promise<void> {
+  if (slot !== 'morning') return;
+  try { (await import('./capability-health.js')).recordMorningCheckin(ok, detail); } catch { /* table */ }
+}
 
 /**
  * One line per job still open (src/jobs.ts), so nothing they asked for goes
@@ -138,8 +170,10 @@ export async function runCheckin(slot: CheckinSlot, deps: CheckinDeps = defaultD
   const sections = sectionRows.map((r) => r.section);
   const ambientItems = collectAmbientItems();
   const ambient = [...ambientItems.map((i) => i.line), ...openErrandLines()];
-  if (!sections.length && !ambient.length) {
+  const health = slot === 'morning' && deps.health ? await deps.health() : [];
+  if (!sections.length && !ambient.length && !health.length) {
     console.log(`[checkin] ${slot}: nothing staged, staying quiet`);
+    await noteCheckin(slot, true);
     return null;
   }
 
@@ -152,13 +186,16 @@ export async function runCheckin(slot: CheckinSlot, deps: CheckinDeps = defaultD
     openErrandLines().length ? `### Jobs in progress (waiting on them first)\n${openErrandLines().map((l) => `- ${l}`).join('\n')}` : '',
   ].filter(Boolean).join('\n\n');
 
-  let text: string | null;
-  try {
-    text = await deps.compose(slot, material);
-  } catch (err) {
-    console.error(`[checkin] ${slot} composer failed, using fallback:`, err);
-    text = fallback(slot, sections, ambient);
+  let text: string | null = null;
+  if (material) {
+    try {
+      text = await deps.compose(slot, material);
+    } catch (err) {
+      console.error(`[checkin] ${slot} composer failed, using fallback:`, err);
+      text = fallback(slot, sections, ambient);
+    }
   }
+  text = withHealth(text, health);
 
   // Whatever happens next, the staged material is consumed: a quiet check-in
   // means the composer judged none of it worth their attention, and re-offering
@@ -184,16 +221,19 @@ export async function runCheckin(slot: CheckinSlot, deps: CheckinDeps = defaultD
   if (!text) {
     console.log(`[checkin] ${slot}: composer found nothing worth sending`);
     log('held', 'nothing-actionable', '');
+    await noteCheckin(slot, true);
     return null;
   }
   try {
     await deps.send(to, text);
     setMemory(GROUP, LAST_SENT_KEY, JSON.stringify({ at: new Date().toISOString(), text }));
     log('sent', null, text);
+    await noteCheckin(slot, true);
     return text;
   } catch (err) {
     console.error(`[checkin] ${slot} send failed:`, err);
     log('failed', 'send-failed', text);
+    await noteCheckin(slot, false, `it couldn't be sent (${err instanceof Error ? err.message.slice(0, 100) : 'error'})`);
     return null;
   }
 }

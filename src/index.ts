@@ -37,6 +37,8 @@ import { startEmailReconciliationRuntime } from './email-reconciliation.js';
 import { isOwnedOn, moduleFor, resolveModules } from './modules.js';
 import { startWatchdog } from './watchdog.js';
 import { startCanary } from './canary.js';
+import { startDiskWatch } from './disk-watch.js';
+import { startRebootWatch } from './reboot-watch.js';
 import { startScorecard } from './scorecard.js';
 import { startSpeechCoach } from './speech-coach.js';
 import { getOwner } from './config.js';
@@ -129,6 +131,10 @@ async function main() {
     }],
     // Morning check: a practice call + signed-in site check (CANARY_ENABLED=true).
     ['canary', startCanary],
+    // Free space: a text as it runs low, leftover git downloads cleared (DISK_WATCH_ENABLED).
+    ['disk-watch', startDiskWatch],
+    // The first start after a reboot: noted, so the next check-in and replies say so for a day.
+    ['reboot-watch', startRebootWatch],
   ];
   for (const [key, start] of services) {
     if (!isOwnedOn('start', key)) continue;

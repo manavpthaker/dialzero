@@ -371,6 +371,7 @@ export async function runWebTask(actionId: number, p: WebTaskPayload): Promise<W
             stopped: () => getAction(actionId)?.status === 'cancelled',
             actionId,
             info: { site: String(p.site ?? ''), cart: ownerAskedForCart(p), manage: ownerManagesSubscription(p) },
+            refs: [`action:${actionId}`, `job:${jobId}`],
             onStart: () => { activeRun = mine; fillLoginTried = false; },
             onEnd: () => { if (activeRun === mine) activeRun = null; clearDesktop(); },
           });

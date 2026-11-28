@@ -13,6 +13,7 @@
 // Either way the result is a `reply` interrupt, and a done booking lands on the
 // calendar. The same actions row is the audit trail (kind 'booking').
 
+import { beat, stopBeat } from './lib/heartbeat.js';
 import { preferencesFor } from './lib/preferences.js';
 import { UNTRUSTED_RULE } from './lib/untrusted.js';
 import type { RunInfo } from './browse-guard.js';
@@ -363,6 +364,8 @@ export async function runBrowserSubAgent(
     info?: RunInfo;
     /** The job this run belongs to: a different job's run starts in a fresh tab. */
     actionId?: number;
+    /** Heartbeat refs, so "on it" is only said while the run is live (lib/heartbeat.ts). */
+    refs?: string[];
   } = {},
 ): Promise<string | null> {
   const d = deps;
@@ -395,6 +398,10 @@ export async function runBrowserSubAgent(
     const isStopped = hooks.stopped ?? (() => !runLive());
     const watch = setInterval(() => { if (isStopped()) abortBrowserRun(); }, 300);
     const stopped = new Promise<typeof STOPPED_RUN>((resolve) => ctl.signal.addEventListener('abort', () => resolve(STOPPED_RUN), { once: true }));
+    // The run's heartbeat, so "on it" is only said while it's really running (lib/heartbeat.ts).
+    const refs = hooks.refs ?? [];
+    beat(...refs);
+    const pulse = setInterval(() => beat(...refs), 5_000);
     hooks.onStart?.();
     try {
       const res = await Promise.race([withTimeout(d.runBrowser(prompt, ctl.signal), timeoutMs), stopped]);
@@ -403,6 +410,8 @@ export async function runBrowserSubAgent(
       clearInterval(watch);
       const wasStopped = ctl.signal.aborted;
       if (wasStopped) lastStop = { stopped: true, midStep: stepsInFlight > 0 };
+      clearInterval(pulse);
+      stopBeat(...refs);
       windowUntil = 0;
       runLive = () => true;
       runInfo = null;
@@ -441,6 +450,7 @@ export async function runWebBooking(actionId: number, p: BookingPayload): Promis
       const out = await runBrowserSubAgent(`web-booking #${actionId}`, bookingPrompt(p), d.timeoutMs, {
         live: () => getAction(actionId)?.status !== 'cancelled',
         actionId,
+        refs: [`action:${actionId}`],
         // A URL is the booking's site; a business name takes the first site the run opens (src/browse-guard.ts).
         info: { site: /^https?:\/\/|^[a-z0-9-]+(\.[a-z0-9-]+)+(\/|$)/i.test(p.where ?? '') ? p.where : '' },
       });

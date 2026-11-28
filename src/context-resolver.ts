@@ -15,6 +15,7 @@ import { planRetrieval } from './retrieval-planner.js';
 import { FAMILY_TURN_MANIFEST_TOOL } from './family-turn-manifest.js';
 import { getRecentCheckinMeta, getRecentCheckin } from './checkins.js';
 import { getRecentDetails } from './cos-outbound.js';
+import { healthBlock } from './capability-health.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
@@ -692,6 +693,9 @@ export function loadSystemBlocks(
   if (whereabouts) dynamicParts.push(whereabouts);
   // Urgent asks (due today within hours) say so first and go for the fastest route.
   if (!isSharedAudience && user.tone === 'direct') dynamicParts.push(urgentRule());
+  // What the daily checks found broken (capability-health.ts), so a reply that depends on it says so first.
+  const health = !isSharedAudience && user.tone === 'direct' ? healthBlock() : '';
+  if (health) dynamicParts.push(health);
 
   // Check-in replies. Check-ins number their items 1..5 (not task ids) and offer
   // "more"; a terse reply only makes sense against the message it answers.

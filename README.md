@@ -129,6 +129,7 @@ Your personal files (`.env`, `config/profile.json`, your own `context/` files an
 | "What did Sam and I talk about on Aug 12?" | Searches your texts by person (every number and email it has for them) and by date. |
 | "Ok, what about flights?" (days later) | Picks up the trip you were planning: it keeps a running record of each ongoing topic, so you never have to re-explain. |
 | "What are you working on?" | One short list: what's waiting on you, what it's doing, and what it's keeping an eye on. Say "stop" about any of it. |
+| (nothing, something broke) | Checks itself every morning (AI account credit, email coming in, the morning check-in, and optionally a practice call and a signed-in site) and leads your check-in with anything that isn't working, plus a reboot or a full disk. It says so before promising something it can't do, and only says "on it" while the work is really running. `npm run health` shows every check. |
 | "Make sure they refund me" | Keeps checking your email (and follows up on its own after a cancellation) and only texts you if something's wrong. |
 | "What can we do with the kids Saturday morning?" | Researches it properly: real options for your dates, with hours, drive time, cost, why each fits your family, and a best plan. Remembers what you liked and didn't. |
 | "Get me an Uber to the airport at 5" | Sets up the ride in your Chrome, texts you the price and wait, and only requests it after your yes. |

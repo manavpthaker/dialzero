@@ -6,7 +6,9 @@
 // a voice), through the real path (Twilio, OpenAI SIP, assistant-first conference).
 // Passing means the call ended "done" and the checker heard the time.
 // Website: a practice web task (no texts, never waits on the owner) on one signed-in
-// site from CANARY_SITES, rotating by day. Passing means the page showed them signed in.
+// site from CANARY_SITES, rotating by day among the sites it can fairly check (see signedInSites).
+// Passing means the page showed them signed in. Both results go into capability_health with the
+// quick checks (capability-health.ts), which lead the morning check-in and every owner reply.
 //
 // Opt-in (CANARY_ENABLED=true): the practice call is a real call and costs a little each day.
 
@@ -16,19 +18,34 @@ import { sendInterrupt } from './cos-outbound.js';
 import { todayET } from './lib/time-et.js';
 import { lastCallFor } from './call-log.js';
 import { runScene, runScenes, sceneForDay, takeRunRequest, type Grade } from './practice-line.js';
-import { getBotName } from './config.js';
+import { getBotName, getTimezone } from './config.js';
 
 const GROUP = 'canary';
 const TIME_LINE = () => process.env.CANARY_CALL_NUMBER || '+13034997111'; // NIST WWV time, always answers
 
-export interface CanarySite { name: string; url: string; signedIn: string }
+export interface CanarySite { name: string; url: string; signedIn: string; live?: boolean }
 
-/** CANARY_SITES: "Name|https://url|what signed in looks like" entries separated by ";". */
+/**
+ * CANARY_SITES: "Name|https://url|what signed in looks like" entries separated by ";". A fourth field "live"
+ * marks a site the owner keeps signed in on purpose: it is always in the rotation.
+ */
 export function canarySites(raw = process.env.CANARY_SITES || ''): CanarySite[] {
   return raw.split(';').map((s) => s.trim()).filter(Boolean).flatMap((entry) => {
-    const [name, url, signedIn] = entry.split('|').map((x) => x.trim());
-    return name && /^https?:\/\//.test(url ?? '') ? [{ name, url, signedIn: signedIn || 'the account page loads without a sign-in form' }] : [];
+    const [name, url, signedIn, flag] = entry.split('|').map((x) => x.trim());
+    return name && /^https?:\/\//.test(url ?? '') ? [{ name, url, signedIn: signedIn || 'the account page loads without a sign-in form', ...(/^live$/i.test(flag ?? '') ? { live: true } : {}) }] : [];
   });
+}
+
+const OK_FRESH_MS = 14 * 86_400_000;
+/**
+ * The sites the signed-in check can fairly run on: one marked live, or one that passed in the last 14 days. A site
+ * that was never signed in on this Mac would only ever go red, which says nothing about the assistant. With none
+ * of those yet (a new setup), every listed site.
+ */
+export function signedInSites(now = Date.now(), sites = canarySites()): CanarySite[] {
+  const fresh = (name: string) => { const at = Date.parse(getMemory(GROUP, `site_ok:${name}`) ?? ''); return Number.isFinite(at) && now - at < OK_FRESH_MS; };
+  const ok = sites.filter((s) => s.live || fresh(s.name));
+  return ok.length ? ok : sites;
 }
 
 type Result = { ok: boolean; detail: string };
@@ -124,7 +141,7 @@ export async function callCheck(waitMs = 6 * 60_000): Promise<CallResult> {
 }
 
 export async function webCheck(dayIndex = Math.floor(Date.now() / 86_400_000)): Promise<(Result & { site: string }) | null> {
-  const sites = canarySites();
+  const sites = signedInSites();
   if (!sites.length) return null;
   const site = sites[dayIndex % sites.length];
   const { startWebTask } = await import('./web-task.js');
@@ -134,6 +151,7 @@ export async function webCheck(dayIndex = Math.floor(Date.now() / 86_400_000)): 
   }, `Practice: is ${site.name} still signed in`, 'canary');
   const r = await Promise.race([done, new Promise<null>((res) => setTimeout(() => res(null), 25 * 60_000))]);
   if (!r) return { ok: false, detail: 'no result in 25 minutes', site: site.name };
+  if (r.status === 'done') setMemory(GROUP, `site_ok:${site.name}`, new Date().toISOString());
   return { ok: r.status === 'done', detail: r.summary, site: site.name };
 }
 
@@ -155,6 +173,8 @@ export async function runMorningCheck(): Promise<{ call: CallResult | null; web:
   const scene = call?.ok && practiceDaily() ? (await practice(async () => [await runScene(sceneForDay())]))[0] : undefined;
   const web = await webCheck().catch((err) => ({ ok: false, detail: `check crashed: ${err instanceof Error ? err.message : err}`, site: '?' }));
   setMemory(GROUP, 'last', JSON.stringify({ at: new Date().toISOString(), call, web, practice: scene }));
+  // Into capability_health with the quick checks (the morning check-in and every owner reply read it).
+  try { const h = await import('./capability-health.js'); h.recordMorningCheck(call, web); await h.quickChecks(); } catch (err) { console.error('[canary] health:', err); }
   console.log(`[canary] call ${call ? (call.ok ? 'ok' : 'FAILED') : 'skipped'}${call?.quiet === false ? ' (talked over the recording)' : ''}: ${call?.detail.slice(0, 160) ?? ''} | web ${web ? `(${web.site}) ${web.ok ? 'ok' : 'FAILED'}: ${web.detail.slice(0, 160)}` : 'skipped (no CANARY_SITES)'}`);
   if (call && !call.ok) await alert('call', `🔧 Morning check: ${getBotName()}'s practice call didn't work, so business calls may fail today. ${call.detail.replace(/\s+/g, ' ').slice(0, 180)}`);
   if (web && !web.ok) await alert('web', `🔧 Morning check: ${web.site} isn't signed in on the Mac anymore (${web.detail.replace(/\s+/g, ' ').slice(0, 140)}). Sign in there in Chrome when you can.`);
@@ -175,9 +195,44 @@ export function startCanary(): void {
     // `npm run practice -- --scene=…|--all` asks for practice scenes the same way.
     const scenes = takeRunRequest();
     if (scenes.length) void practice(() => runScenes(scenes));
+    // `npm run canary -- --web`: just the signed-in website check.
+    if (getMemory(GROUP, 'web_now') === '1') {
+      setMemory(GROUP, 'web_now', '');
+      void webCheck().then(async (web) => {
+        if (!web) return;
+        const h = await import('./capability-health.js');
+        h.recordMorningCheck(null, web);
+        console.log(`[canary] web check (${web.site}) ${web.ok ? 'ok' : 'FAILED'}: ${web.detail.slice(0, 160)}`);
+      }).catch((err) => console.error('[canary] web check failed:', err));
+    }
     if (getMemory(GROUP, 'run_now') !== '1') return;
     setMemory(GROUP, 'run_now', '');
     runMorningCheck().catch((err) => console.error('[canary] failed:', err));
   }, 60_000);
   console.log(`[canary] morning check: "${expr}" (local time)`);
+  // Catch-up: started after the check's time with none today (a reboot that waited at the login screen): run it
+  // once, a few minutes in, once the browser bridge and phone webhooks are up.
+  if (missedToday(new Date(), expr)) {
+    console.log('[canary] started after the morning check with none today: running it in 3 min');
+    setTimeout(() => { if (missedToday(new Date(), expr)) runMorningCheck().catch((err) => console.error('[canary] catch-up failed:', err)); }, 3 * 60_000);
+  }
+}
+
+/** The daily time in a plain "M H * * *" cron, in minutes after midnight; null for anything else. */
+export function cronDailyMinute(expr: string): number | null {
+  const m = expr.trim().match(/^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*$/);
+  return m && Number(m[1]) < 60 && Number(m[2]) < 24 ? Number(m[2]) * 60 + Number(m[1]) : null;
+}
+
+/** Past the check's time today (local) and the last check wasn't today. */
+export function missedToday(now = new Date(), expr = process.env.CANARY_CRON || '20 8 * * *'): boolean {
+  const at = cronDailyMinute(expr);
+  if (at == null) return false;
+  const tz = getTimezone();
+  const [h, m] = now.toLocaleTimeString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).split(':').map(Number);
+  if (h * 60 + m < at) return false;
+  let last: string | undefined;
+  try { last = (JSON.parse(getMemory(GROUP, 'last') ?? '{}') as { at?: string }).at; } catch { last = undefined; }
+  if (!last) return true;
+  return new Date(last).toLocaleDateString('en-CA', { timeZone: tz }) !== now.toLocaleDateString('en-CA', { timeZone: tz });
 }

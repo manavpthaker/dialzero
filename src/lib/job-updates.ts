@@ -1,4 +1,5 @@
 import db, { getMemory, setMemory } from '../db.js';
+import { provenLine } from './heartbeat.js';
 import { isQuietHours } from './time-et.js';
 import { getBotName, getTimezone } from '../config.js';
 
@@ -73,7 +74,12 @@ export async function updateOwner(
   text: string,
   opts: { milestone?: boolean; source?: string; send?: (subject: string, text: string) => Promise<void> } = {},
 ): Promise<boolean> {
-  const body = cleanUpdate(text);
+  // Proof before promises: an in-between website-job update that claims live work ("still on it", "the job is
+  // opening…") is checked against the job's heartbeat (lib/heartbeat.ts); its "🌐 Job name:" label stays.
+  // Milestones say what just happened, and errands between calls are honestly still on it, so they pass as written.
+  const cleaned = cleanUpdate(text);
+  const label = cleaned.match(/^(\S+ [^:\n]{1,90}: )/)?.[1] ?? '';
+  const body = cleaned && !opts.milestone && /^(?:web-task|booking):/.test(key) ? label + provenLine(cleaned.slice(label.length), key) : cleaned;
   if (!body) return false;
   const prev = mine(key);
   if (prev?.body === body) return false;

@@ -10,7 +10,10 @@ import {
   getTaskById,
   linkEmailOpenLoopCalendarByMessageId,
   linkEmailOpenLoopTaskByMessageId,
+  getMemory,
+  setMemory,
 } from '../src/db.js';
+import { reloadFailedNotice } from '../src/lib/llm-credits.js';
 import { pushTaskToGoogle } from '../src/sync/tasks-sync.js';
 import { createCalendarEventRaw } from '../src/tools/calendar.js';
 import { EMAIL_NOT_CONNECTED, formatEmailMessage, getEmailSource, type EmailMessage } from '../src/email/source.js';
@@ -270,6 +273,13 @@ async function writeBackAndDigest(parsed: ExtractJson): Promise<Writeback> {
       }
       const detail = [p.reason, p.action_url].filter(Boolean).join(' — ');
       wb.urgentLines.push(`⚠️ Payment failed: ${p.service}${p.amount ? ` ${p.amount}` : ''}${detail ? ` (${detail})` : ''}`);
+      // A failed AI top-up is the early warning before the assistant runs out of credits: its own text, once a day.
+      const warn = reloadFailedNotice(p, today());
+      if (warn && !TEST_MODE && !getMemory('inbox-alerts', warn.subject)) {
+        setMemory('inbox-alerts', warn.subject, '1');
+        await sendInterrupt({ source: 'inbox-signal-daemon', subject: warn.subject, kind: 'time-critical', text: warn.text })
+          .catch((err) => log(`credits warning failed: ${err instanceof Error ? err.message : err}`));
+      }
       bump(p.message_id);
     } catch (err) {
       log(`writeback payment_failure failed: ${err instanceof Error ? err.message : err}`);

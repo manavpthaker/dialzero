@@ -10,6 +10,7 @@
 // Engines register how to resume and stop their kind (registerJobKind); the
 // tools in tools/jobs.ts (whats_going_on, stop_job, answer_job) work across all.
 
+import { beat, isLive, workRefs } from './lib/heartbeat.js';
 import {
   insertJob, getJob, getJobByRef, patchJob, addJournal, getJournal, listOpenJobRows, listErrands, listRecentJobRows, getMemory, setMemory,
   type JobRow, type ErrandRow,
@@ -308,6 +309,8 @@ export async function answerItem(whichText: string, answer: string): Promise<str
   journal(id, 'answer', job.waiting_for === 'code' || job.waiting_for === 'link' ? `(${job.waiting_for} received)` : stored);
   const resume = hooks[job.kind]?.resume;
   if (resume) setTimeout(() => resume(getJob(id)!), 200);
+  // It starts again now: that's the proof "Back on it" needs (lib/heartbeat.ts); the run keeps the beat from here.
+  if (resume) beat(`job:${id}`, job.ref);
   return job.waiting_for === 'code'
     ? `Got the code; entering it now. Tell them in a few words, e.g. "Got it, entering it now."`
     : `Back on it. Tell them in one short line.`;
@@ -390,6 +393,8 @@ export async function jobCheckIns(now = Date.now()): Promise<number> {
     const started = Date.parse(j.created_at.includes('T') ? j.created_at : `${j.created_at.replace(' ', 'T')}Z`);
     if (j.status === 'working') {
       if (!dueForCheckIn(key, started, now)) continue;
+      // Proof before promises: "Still on it" only while it's actually running (lib/heartbeat.ts).
+      if (!workRefs(`job:${j.id}`).some((r) => isLive(r, now))) continue;
       const what = j.kind === 'email_thread' ? `waiting on their reply${j.progress ? ` (${j.progress})` : ''}` : (j.progress || 'working on it');
       if (await updateOwner(key, `⏳ ${j.title} Still on it: ${what}`)) sent++;
     } else if (j.status === 'waiting_on_you' && j.ask && !/Request it\?/.test(j.ask)) {
