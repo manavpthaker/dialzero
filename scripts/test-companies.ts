@@ -219,6 +219,31 @@ await check('tools: company_info lists and shows who works there; not_at_company
   assert.deepEqual(c.worksAtOf(1), []);
 });
 
+await check('forget: a company by its domain goes with its links and is never made again; a record entry\'s handles go too', async () => {
+  const F = await import('../src/memory/forget.js');
+  const plan = F.forgetPlan({ subject: 'vistarealty.example' });
+  assert.match(F.forgetCounts(plan), /1 people entry/);
+  const done = F.applyForget(plan);
+  assert.equal(done.people, 1);
+  assert.equal(id.resolveIdentifier('domain', 'vistarealty.example'), null);
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM person_edges WHERE rel = 'works_at' AND from_person = 4").get() as { n: number }).n, 0);
+  assert.equal(getMemory('companies', 'last:vistarealty.example'), undefined);
+  const again = c.applyCompanies({ sent: SENT });
+  assert.equal(again.companiesMade, 0, 'a forgotten company is never made again');
+  // A nickname, a question naming someone, and a record entry's raw handles.
+  id.addAlias(3, 'JoJo', 'test');
+  id.ask('payer', 'payer:jojo', 'Who is JoJo, who sent you $5 by Zelle?', {});
+  const E = await import('../src/memory/episodes.js');
+  db.prepare("INSERT INTO imessage_log (chat_id, sender, direction, text, ts) VALUES ('+15555550140', '+15555550140', 'in', 'JoJo here, new number', '2026-11-20T12:00:00Z')").run();
+  E.fillEpisodes(['imessage']);
+  assert.ok((db.prepare("SELECT COUNT(*) AS n FROM episode_handles WHERE value_norm = '+15555550140'").get() as { n: number }).n > 0);
+  const p2 = F.forgetPlan({ subject: 'JoJo', phrase: 'JoJo here' });
+  F.applyForget(p2);
+  assert.deepEqual(id.candidatesForName('JoJo'), []);
+  assert.equal(db.prepare("SELECT 1 FROM identity_asks WHERE question LIKE '%JoJo%'").get(), undefined);
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM episode_handles WHERE value_norm = '+15555550140'").get() as { n: number }).n, 0, 'the raw handle is gone with the entry');
+});
+
 await check('COMPANIES_ENABLED off (default): the nightly part does nothing', async () => {
   assert.equal(c.companiesOn(), false);
   assert.deepEqual(await c.companiesTick(), { made: 0, linked: 0, looked: 0 });

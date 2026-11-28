@@ -6,6 +6,10 @@
 //   pages        the page about that person or area (src/context-pages.ts)
 //   things       the thing by that name, its names, links and playbook entries (src/entities.ts); facts filed
 //                under it are unfiled
+//   people       a person or company record by that name or domain (src/people/identity.ts, src/companies.ts) with
+//                its identifiers, names, links and merges; the name as a nickname on anyone; the open questions that
+//                mention it; who the owner looked up (src/frecency.ts); the raw handles of forgotten record entries.
+//                Contact rows themselves are never deleted here (that's the owner's address book)
 // First a preview with counts per store; nothing changes until the owner confirms.
 import db, { deleteFacts, factsForSubject } from '../db.js';
 import { ensureEpisodes, hasTable } from './episodes.js';
@@ -14,11 +18,30 @@ import { ensureStatements } from './statements.js';
 import { markForgotten } from './forgotten.js';
 
 export interface ForgetAsk { factIds?: number[]; subject?: string; phrase?: string }
-export interface ForgetPlan { factIds: number[]; statementIds: number[]; episodeIds: string[]; episodeRefs: string[]; pageIds: number[]; thingIds: number[]; preview: string[] }
+export interface ForgetPlan { factIds: number[]; statementIds: number[]; episodeIds: string[]; episodeRefs: string[]; pageIds: number[]; thingIds: number[]; identityKeys: string[]; preview: string[] }
 
 const MIN_PHRASE = 3;
 const pageTable = () => hasTable('context_pages');
 const thingTable = () => hasTable('entities');
+const nameNorm = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[’']s\b/g, 's').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** The identity rows a subject or phrase names: 'node:<id>', 'alias:<person>:<alias>', 'ask:<id>', 'opens:<person>'. */
+function identityKeys(subject: string, phrase: string): string[] {
+  const out: string[] = [];
+  if (hasTable('person_nodes') && subject) {
+    const byName = db.prepare('SELECT id FROM person_nodes WHERE name = ? COLLATE NOCASE').all(subject) as Array<{ id: number }>;
+    const byDomain = hasTable('person_identifiers') ? db.prepare("SELECT person_id AS id FROM person_identifiers WHERE type = 'domain' AND value_norm = ?").all(subject.trim().toLowerCase()) as Array<{ id: number }> : [];
+    for (const id of new Set([...byName, ...byDomain].map((r) => r.id))) out.push(`node:${id}`);
+  }
+  // A name on a record that goes whole anyway is not counted twice.
+  if (hasTable('person_aliases') && subject) for (const r of db.prepare('SELECT person_id, alias_norm FROM person_aliases WHERE alias_norm = ?').all(nameNorm(subject)) as Array<{ person_id: number; alias_norm: string }>) if (!out.includes(`node:${r.person_id}`)) out.push(`alias:${r.person_id}:${r.alias_norm}`);
+  if (hasTable('identity_asks')) for (const w of [subject, phrase].filter((x) => x.length >= MIN_PHRASE)) {
+    for (const r of db.prepare('SELECT id FROM identity_asks WHERE instr(lower(question), lower(?)) > 0').all(w) as Array<{ id: number }>) out.push(`ask:${r.id}`);
+  }
+  if (hasTable('frecency_opens') && subject) for (const r of db.prepare('SELECT id FROM people WHERE name = ? COLLATE NOCASE').all(subject) as Array<{ id: number }>) {
+    if (db.prepare("SELECT 1 FROM frecency_opens WHERE target_type = 'person' AND target_ref = ? LIMIT 1").get(String(r.id))) out.push(`opens:${r.id}`);
+  }
+  return [...new Set(out)];
+}
 const hasColumn = (t: string, c: string) => (db.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).some((r) => r.name === c);
 
 /** What would be forgotten. Read-only. */
@@ -40,23 +63,25 @@ export function forgetPlan(ask: ForgetAsk): ForgetPlan {
   }
   const pageIds = subject && pageTable() ? (db.prepare('SELECT id FROM context_pages WHERE title = ? COLLATE NOCASE OR key = ? COLLATE NOCASE').all(subject, subject) as Array<{ id: number }>).map((r) => r.id) : [];
   const thingIds = subject && thingTable() ? (db.prepare('SELECT id FROM entities WHERE name = ? COLLATE NOCASE').all(subject) as Array<{ id: number }>).map((r) => r.id) : [];
+  const idKeys = identityKeys(subject, phrase);
   const preview = [
+    ...idKeys.filter((k) => k.startsWith('node:')).map((k) => `person or company record ${k.slice(5)}`),
     ...facts.slice(0, 15).map((f) => `fact #${f.id} ${f.subject} ${f.predicate}: ${f.object}`),
     ...eps.slice(0, 10).map((e) => `record ${e.source_ref}: ${e.head}`),
   ];
-  return { factIds, statementIds: [...statementIds], episodeIds, episodeRefs: eps.map((e) => e.source_ref), pageIds, thingIds, preview };
+  return { factIds, statementIds: [...statementIds], episodeIds, episodeRefs: eps.map((e) => e.source_ref), pageIds, thingIds, identityKeys: idKeys, preview };
 }
 
 export function forgetCounts(p: ForgetPlan): string {
-  const parts: Array<[number, string, string]> = [[p.factIds.length, 'fact', 'facts'], [p.statementIds.length, 'statement', 'statements'], [p.episodeIds.length, 'record entry', 'record entries'], [p.pageIds.length, 'page', 'pages'], [p.thingIds.length, 'thing', 'things']];
+  const parts: Array<[number, string, string]> = [[p.factIds.length, 'fact', 'facts'], [p.statementIds.length, 'statement', 'statements'], [p.episodeIds.length, 'record entry', 'record entries'], [p.pageIds.length, 'page', 'pages'], [p.thingIds.length, 'thing', 'things'], [(p.identityKeys ?? []).filter((k) => !k.startsWith('opens:')).length, 'people entry', 'people entries']];
   const out = parts.filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
   return out.length ? out.join(', ') : 'nothing';
 }
 
 /** Forget what the plan lists. Returns the counts actually removed. */
-export function applyForget(p: ForgetPlan): { facts: number; statements: number; record: number; pages: number; things: number } {
+export function applyForget(p: ForgetPlan): { facts: number; statements: number; record: number; pages: number; things: number; people: number } {
   ensureEpisodes(); ensureStatements();
-  const out = { facts: 0, statements: 0, record: 0, pages: 0, things: 0 };
+  const out = { facts: 0, statements: 0, record: 0, pages: 0, things: 0, people: 0 };
   out.facts = deleteFacts(p.factIds);
   removeDocs(p.factIds.map((id) => `facts:${id}`));
   db.transaction(() => {
@@ -64,6 +89,7 @@ export function applyForget(p: ForgetPlan): { facts: number; statements: number;
     for (const id of p.episodeIds) {
       out.record += db.prepare("UPDATE episodes SET title = NULL, body_text = NULL, body_json = NULL, participants_json = NULL, deleted_at = datetime('now') WHERE id = ? AND deleted_at IS NULL").run(id).changes;
       db.prepare('DELETE FROM episode_people WHERE episode_id = ?').run(id);
+      if (hasTable('episode_handles')) db.prepare('DELETE FROM episode_handles WHERE episode_id = ?').run(id);
     }
     if (pageTable()) for (const id of p.pageIds) {
       const row = db.prepare('SELECT key, title FROM context_pages WHERE id = ?').get(id) as { key: string; title: string } | undefined;
@@ -80,6 +106,32 @@ export function applyForget(p: ForgetPlan): { facts: number; statements: number;
       if (hasTable('playbooks')) db.prepare('DELETE FROM playbooks WHERE entity_id = ?').run(id);
       if (hasTable('entity_aliases')) db.prepare('DELETE FROM entity_aliases WHERE entity_id = ?').run(id);
       out.things += db.prepare('DELETE FROM entities WHERE id = ?').run(id).changes;
+    }
+    for (const k of p.identityKeys ?? []) {
+      const [kind, a, ...rest] = k.split(':');
+      if (kind === 'node') {
+        const id = Number(a);
+        const node = db.prepare('SELECT name FROM person_nodes WHERE id = ?').get(id) as { name: string } | undefined;
+        const domains = (db.prepare("SELECT value_norm FROM person_identifiers WHERE person_id = ? AND type = 'domain'").all(id) as Array<{ value_norm: string }>).map((r) => r.value_norm);
+        markForgotten([node?.name, ...domains]);
+        db.prepare('DELETE FROM person_identifiers WHERE person_id = ?').run(id);
+        db.prepare('DELETE FROM person_aliases WHERE person_id = ?').run(id);
+        db.prepare('DELETE FROM person_edges WHERE from_person = ? OR to_person = ?').run(id, id);
+        db.prepare('DELETE FROM person_attributes WHERE person_id = ?').run(id);
+        db.prepare('DELETE FROM person_status WHERE person_id = ?').run(id);
+        db.prepare('DELETE FROM merge_events WHERE kept = ? OR merged = ?').run(id, id);
+        if (hasTable('episode_people')) db.prepare('DELETE FROM episode_people WHERE person_id = ?').run(id);
+        if (hasTable('frecency_opens')) db.prepare("DELETE FROM frecency_opens WHERE target_type = 'person' AND target_ref = ?").run(String(id));
+        for (const d of domains) db.prepare("DELETE FROM memory WHERE group_id = 'companies' AND key = ?").run(`last:${d}`);
+        out.people += db.prepare('DELETE FROM person_nodes WHERE id = ?').run(id).changes;
+      } else if (kind === 'alias') {
+        markForgotten([rest.join(':')]);
+        out.people += db.prepare('DELETE FROM person_aliases WHERE person_id = ? AND alias_norm = ?').run(Number(a), rest.join(':')).changes;
+      } else if (kind === 'ask') {
+        out.people += db.prepare('DELETE FROM identity_asks WHERE id = ?').run(Number(a)).changes;
+      } else if (kind === 'opens') {
+        db.prepare("DELETE FROM frecency_opens WHERE target_type = 'person' AND target_ref = ?").run(a);
+      }
     }
   })();
   removeDocs(p.episodeRefs);

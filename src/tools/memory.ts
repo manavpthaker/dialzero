@@ -174,7 +174,7 @@ export const memoryTools: ToolDef[] = [
         type: 'object' as const,
         properties: {
           fact_ids: { type: 'array', items: { type: 'number' }, description: 'Specific fact ids to delete.' },
-          subject: { type: 'string', description: 'Delete every fact whose subject is exactly this (e.g. "sam", "home address"), and the statements, page and thing by that name.' },
+          subject: { type: 'string', description: 'Delete every fact whose subject is exactly this (e.g. "sam", "home address"), and the statements, page, thing and person or company record by that name (or company domain).' },
           phrase: { type: 'string', description: 'Exact words (3+ characters): blank every record entry containing them.' },
           confirm: { type: 'boolean', description: 'false = preview only (default); true = delete.' },
         },
@@ -189,7 +189,7 @@ export const memoryTools: ToolDef[] = [
       if (counts === 'nothing') return subject ? `Nothing stored with subject "${subject}"${phrase ? ` or containing "${phrase}"` : ''}. Try search_facts or recall_memory to find the right ones.` : 'Nothing matches. Try search_facts or recall_memory to find the right ones.';
       if (!confirm) return `Would delete ${counts}:\n${plan.preview.join('\n') || plan.factIds.map((id) => `#${id}`).join(', ')}\nCall forget again with confirm=true to delete them.`;
       const done = applyForget(plan);
-      return `Deleted ${forgetCounts({ ...plan, factIds: Array(done.facts).fill(0), statementIds: Array(done.statements).fill(0), episodeIds: Array(done.record).fill(''), pageIds: Array(done.pages).fill(0), thingIds: Array(done.things).fill(0) })}. They're gone from memory.`;
+      return `Deleted ${forgetCounts({ ...plan, factIds: Array(done.facts).fill(0), statementIds: Array(done.statements).fill(0), episodeIds: Array(done.record).fill(''), pageIds: Array(done.pages).fill(0), thingIds: Array(done.things).fill(0), identityKeys: Array(done.people).fill('x') })}. They're gone from memory.`;
     },
   },
 
