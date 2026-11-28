@@ -4,6 +4,7 @@
 import type { ToolDef, ToolContext } from './index.js';
 import { getOwner } from '../config.js';
 import { describeOpenItems, describeItem, stopItem, answerItem, changeItem } from '../jobs.js';
+import { ownerWordsFor } from '../lib/redact.js';
 
 const isOwner = (c?: ToolContext) => !!c?.userId && c.userId === getOwner().id;
 
@@ -51,7 +52,8 @@ export const jobTools: ToolDef[] = [
     },
     handler: async (input, context) => {
       if (!isOwner(context)) return 'Only the owner can answer for a job.';
-      return answerItem(String(input.which ?? ''), String(input.answer ?? ''));
+      // The model saw the owner's code masked (src/lib/redact.ts); their own message carries it.
+      return answerItem(String(input.which ?? ''), ownerWordsFor(String(input.answer ?? ''), context?.currentMessage));
     },
   },
   {

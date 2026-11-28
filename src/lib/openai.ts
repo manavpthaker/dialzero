@@ -3,6 +3,7 @@ import { recordLlmUsage } from './llm-usage.js';
 import { assertWithinBudget } from './token-budget.js';
 import { currentLlmContext } from './llm-context.js';
 import { claudeSelected, createClaudeResponse } from './anthropic.js';
+import { redactForModel } from './redact.js';
 
 /**
  * Small Responses API adapter used by the bot. Keeping the HTTP boundary here
@@ -104,8 +105,33 @@ function backoffMs(res: Response | null, attempt: number): number {
   return Math.min(30_000, 500 * 2 ** (attempt - 1)) + Math.floor(Math.random() * 250);
 }
 
+// Keys that hold ids, names and roles, not text: left as they are. A data: URI (an image or a file) is left too.
+const KEEP_KEYS = new Set(['id', 'call_id', 'type', 'role', 'name', 'model', 'status', 'image_url', 'file_data', 'file_id', 'detail']);
+// A model's own replayed turn must go back byte for byte: Claude's signed thinking (`_claude`, `signature`) and OpenAI's
+// encrypted reasoning. It was written from already-redacted input, so it is left whole.
+const REPLAYED_KEYS = new Set(['_claude', 'signature', 'encrypted_content']);
+const REPLAYED_TYPES = new Set(['reasoning', 'thinking', 'redacted_thinking']);
+function redactDeep(v: unknown, r: (t: string) => string, key = ''): unknown {
+  if (typeof v === 'string') return KEEP_KEYS.has(key) || v.startsWith('data:') ? v : r(v);
+  if (Array.isArray(v)) return v.map((x) => redactDeep(x, r));
+  if (v && typeof v === 'object') {
+    if (REPLAYED_TYPES.has(String((v as { type?: unknown }).type))) return v;
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, REPLAYED_KEYS.has(k) ? x : redactDeep(x, r, k)]));
+  }
+  return v;
+}
+/** The call's instructions and input with secrets removed (src/lib/redact.ts). Tool schemas are the assistant's own text and stay. */
+export function redactCall(opts: OpenAIResponseOptions): OpenAIResponseOptions {
+  const allow = currentLlmContext().jobFields;
+  const r = (t: string) => redactForModel(t, allow);
+  return { ...opts, instructions: opts.instructions ? r(opts.instructions) : opts.instructions, input: redactDeep(opts.input, r) as OpenAIResponseOptions['input'] };
+}
+
 /** Make a Responses API request with a bounded timeout and useful errors. */
 export async function createOpenAIResponse(opts: OpenAIResponseOptions): Promise<OpenAIResponse> {
+  // Every model call has secrets removed first (codes, passwords, card, account and routing numbers, SSNs, IDs),
+  // whatever path built the prompt: here, before the provider switch, where nothing can miss it.
+  opts = redactCall(opts);
   // One switch for every caller: agent loop, router, planner, daemons, search.
   if (claudeSelected()) return createClaudeResponse(opts, fastModelNames());
   const timeout = new AbortController();

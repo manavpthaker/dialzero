@@ -8,7 +8,7 @@
 // the company, are used; the job then types it with enter_owner_code (same
 // site only, single use), so the code never reaches the model.
 
-import db from '../db.js';
+import { recentCodeTexts } from '../db.js';
 
 export interface FoundCode { code: string; source: 'email' | 'text'; from: string }
 export interface FoundLink { link: string; host: string; from: string }
@@ -98,9 +98,8 @@ export async function findEmailCode(brands: string[], sinceMs: number): Promise<
 export function findForwardedTextCode(brands: string[], sinceMs: number): FoundCode | null {
   const handles = deps.ownerHandles().map((h) => h.replace(/[^\d+@.a-z]/gi, ''));
   if (!handles.length) return null;
-  const rows = db.prepare(
-    `SELECT sender, text, ts FROM imessage_log WHERE direction = 'in' AND text IS NOT NULL AND ts >= ? ORDER BY ts DESC LIMIT 20`
-  ).all(new Date(sinceMs - 60_000).toISOString()) as Array<{ sender: string; text: string; ts: string }>;
+  // Stored texts have their codes masked; the code itself is only in memory for 15 minutes (db.ts#recentCodeTexts).
+  const rows = recentCodeTexts(new Date(sinceMs - 60_000).toISOString());
   for (const r of rows) {
     const sender = r.sender.replace(/[^\d+@.a-z]/gi, '');
     if (!handles.some((h) => sender.endsWith(h.slice(-10)) || h.endsWith(sender.slice(-10)))) continue;

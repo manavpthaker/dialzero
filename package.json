@@ -33,6 +33,7 @@
     "test:email-reconciliation": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-email-reconciliation.ts",
     "test:email-source": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-email-source.ts",
     "test:openai-adapter": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-openai-adapter.ts",
+    "test:redact-every-call": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-redact-every-call.ts",
     "test:claude-provider": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-claude-provider.ts",
     "test:token-budget": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-token-budget.ts",
     "test:imessage-privacy": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-imessage-privacy.ts",

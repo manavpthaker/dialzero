@@ -41,6 +41,7 @@ import { MenuNav } from './menu-nav.js';
 import { openAsk, registerLiveCall, unregisterLiveCall, callsChanged } from './call-safety-net.js';
 import { applyReview, recordCall, reviewCall, reviewLine, type CallReview, type EndReason } from './call-log.js';
 import { armedScene, isPracticeCall, sceneStep, SCENES, type Scene } from './practice-line.js';
+import { redactForModel, redactSecretsOnly } from './lib/redact.js';
 
 const env = (k: string, d = '') => (process.env[k] ?? d).trim();
 const PORT = Number(env('PHONE_PORT', '4011'));
@@ -680,6 +681,15 @@ function askAssistantTool() {
   };
 }
 
+const SAFE_KEYS = new Set(['instructions', 'output', 'text', 'transcript', 'content']);
+/** Passwords, PINs, codes and SSNs out of every text a live call is sent. */
+function callSafe(ev: unknown, key = ''): unknown {
+  if (typeof ev === 'string') return SAFE_KEYS.has(key) ? redactSecretsOnly(ev) : ev;
+  if (Array.isArray(ev)) return ev.map((x) => callSafe(x, key));
+  if (ev && typeof ev === 'object') return Object.fromEntries(Object.entries(ev).map(([k, v]) => [k, callSafe(v, k)]));
+  return ev;
+}
+
 function wakeSessionConfig(w: WakeCallInfo) {
   const bot = getBotName();
   const owner = getOwner().name;
@@ -695,7 +705,7 @@ function wakeSessionConfig(w: WakeCallInfo) {
       `You are ${bot}, ${owner}'s personal assistant. This is the wake-up call ${owner} asked for instead of an alarm. It is ${w.timeLabel}.`,
       `Two jobs, in order: wake ${owner} up by getting ${them} talking, then go through ${their} day with ${them} like a chief of staff would, so ${owner} starts it with a plan.`,
       `Open with a warm "Good morning" and the time in one short sentence, plus one easy line to get ${them} talking (how ${owner} slept). Then say you'll walk through today.`,
-      `What you know about ${their} day:\n${w.context}`,
+      `What you know about ${their} day:\n${redactForModel(w.context)}`,
       w.note ? `${owner} left a note for this morning: "${w.note}". Bring it up early.` : '',
       [
         `Go through it one thing at a time, in the order the day happens, and ask something real about each so ${owner} answers out loud:`,
@@ -954,7 +964,7 @@ export function errandSessionConfig(call: ErrandCall, opts: { introduced?: boole
   const returning = call.callback
     ? [
       `${call.name || 'A business'} is calling you back: they are returning your earlier call on behalf of ${full}. Answer the phone first: "Hi, this is ${bot}, ${full}'s assistant. Thanks for calling back." Then pick up where things left off.`,
-      call.history?.length ? `What has happened on this so far:\n${call.history.map((h) => `- ${h}`).join('\n')}` : '',
+      call.history?.length ? `What has happened on this so far:\n${redactForModel(call.history.map((h) => `- ${h}`).join('\n'))}` : '',
     ].filter(Boolean).join('\n')
     : '';
   return {
@@ -1124,7 +1134,9 @@ function runCall(callId: string, call: PendingCall): void {
   let wakeHangUpRefused = false;
   let wakeMachine = false; // voicemail answered: nothing on this call can count
   const isAwake = () => !wakeMachine && wakeConfirmAsked && wakeAnswers >= WAKE_MIN_ANSWERS;
-  const send = (ev: unknown) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(ev)); };
+  // A live call never carries a password, PIN, code or SSN, whatever built the text; an account number only from the
+  // call job the owner asked for (tool outputs and bulk context are fully redacted where they're made).
+  const send = (ev: unknown) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(callSafe(ev))); };
   // Outbound calls wait for the other side to talk first, but a phone menu,
   // hold music, or a long recording never gives voice detection a turn to end.
   // On 2026-09-29 that left a call silent for 5 minutes. So: speak first after
@@ -1655,7 +1667,7 @@ function runCall(callId: string, call: PendingCall): void {
         // Give the goodbye time to finish playing before the line drops.
         hangup(4000);
       }
-      send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: ev.call_id, output } });
+      send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: ev.call_id, output: redactForModel(String(output)) } });
       if (!ended) send({ type: 'response.create' });
     } else if (ev.type === 'error') {
       console.warn('[phone] realtime error:', JSON.stringify(ev.error || ev).slice(0, 300));
@@ -1811,7 +1823,7 @@ async function reviewAndLog(
       callId, errandId: call.errandId, actionId: call.actionId || undefined, target: call.name || call.to, phone: call.to,
       practice: !!call.practice, durationS: Math.max(0, (closedAt - lineEnd.timeline.startedAt()) / 1000),
       endReason, botStatus, review, timing, echoes: lineEnd.echoes, menuLog: call.menuLog ?? [],
-      transcript, keep: call.keepTranscript, conferenceSid: conf?.sid, twilioSid: conf?.bizSid ?? call.twilioSid,
+      transcript: redactForModel(transcript), keep: call.keepTranscript, conferenceSid: conf?.sid, twilioSid: conf?.bizSid ?? call.twilioSid,
       stages: lineEnd.stages || undefined,
     });
     console.log(`[phone] ${callId}: ${reviewed.reviewLine}`);

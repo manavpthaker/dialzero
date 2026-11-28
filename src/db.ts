@@ -7,6 +7,7 @@ import { startOfTodayET, startOfWeekET } from './lib/time-et.js';
 import { localDayStartUtc } from './lib/time.js';
 import { normalizePhone } from './lib/phone.js';
 import { randomUUID } from 'crypto';
+import { findCode, maskCode } from './lib/redact.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // Tests and one-off verification can point Assistant at an isolated database.
@@ -902,6 +903,28 @@ export interface IMessageLogRow {
   created_at: string;
 }
 
+// A sign-in code is masked before a text is stored, so no saved text carries one. The code finder
+// (lib/code-finder.ts) reads the code from this in-memory copy instead: incoming code texts from the
+// last 15 minutes, never written anywhere.
+const CODE_TEXT_TTL_MS = 15 * 60_000;
+const codeTexts: Array<{ sender: string; text: string; ts: string; at: number }> = [];
+function keepCodeText(sender: string, text: string, ts: string): void {
+  const now = Date.now();
+  codeTexts.push({ sender, text, ts, at: now });
+  while (codeTexts.length && (codeTexts.length > 20 || now - codeTexts[0].at > CODE_TEXT_TTL_MS)) codeTexts.shift();
+}
+/** Incoming texts that carried a code (unmasked), newest first, since `sinceIso`. Memory only. */
+export function recentCodeTexts(sinceIso: string): Array<{ sender: string; text: string; ts: string }> {
+  const now = Date.now();
+  return codeTexts.filter((t) => now - t.at <= CODE_TEXT_TTL_MS && t.ts >= sinceIso).map(({ sender, text, ts }) => ({ sender, text, ts })).reverse();
+}
+function storedText(row: { direction: 'in' | 'out'; sender: string; text?: string | null; ts: string }): string | null {
+  if (!row.text) return row.text ?? null;
+  const masked = maskCode(row.text);
+  if (row.direction === 'in' && (masked !== row.text || findCode(row.text))) keepCodeText(row.sender, row.text, row.ts);
+  return masked;
+}
+
 // Log one observed iMessage. INSERT OR IGNORE on the UNIQUE rowid_src means
 // re-polling the same chat.db ROWID never double-logs.
 export function logIMessage(row: {
@@ -935,7 +958,7 @@ export function logIMessage(row: {
     row.chat_name ?? null,
     row.sender,
     row.direction,
-    row.text ?? null,
+    storedText(row),
     row.ts,
     row.alreadyExtracted ? 1 : 0,
     row.privacyScope ?? null,
@@ -1284,7 +1307,7 @@ export function backfillIMessage(row: {
     row.chat_name ?? null,
     row.sender,
     row.direction,
-    row.text ?? null,
+    maskCode(row.text ?? '') || null,
     row.ts,
     privacyScope,
   );

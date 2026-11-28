@@ -372,6 +372,8 @@ export async function runWebTask(actionId: number, p: WebTaskPayload): Promise<W
             actionId,
             info: { site: String(p.site ?? ''), cart: ownerAskedForCart(p), manage: ownerManagesSubscription(p) },
             refs: [`action:${actionId}`, `job:${jobId}`],
+            // What the owner approved for this job: its account or member numbers may reach the model.
+            jobFields: [p.task, p.share].filter((x): x is string => !!x),
             onStart: () => { activeRun = mine; fillLoginTried = false; },
             onEnd: () => { if (activeRun === mine) activeRun = null; clearDesktop(); },
           });

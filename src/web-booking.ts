@@ -283,8 +283,8 @@ const defaultDeps: BookingDeps = {
     // They're work the owner asked for, so they bill like scheduled work with an
     // audience ('batch': only the global daily cap), not the background
     // allowance, even when a job resumes later with no chat context.
-    const { withLlmContext } = await import('./lib/llm-context.js');
-    return withLlmContext({ caller: 'web-job', lane: 'batch', groupKey: BOOKING_GROUP.key }, () => runAgent(BOOKING_GROUP, getSystemUser(), prompt, undefined, undefined, undefined, undefined, undefined, undefined, {
+    const { withLlmContext, currentLlmContext } = await import('./lib/llm-context.js');
+    return withLlmContext({ caller: 'web-job', lane: 'batch', groupKey: BOOKING_GROUP.key, jobFields: currentLlmContext().jobFields }, () => runAgent(BOOKING_GROUP, getSystemUser(), prompt, undefined, undefined, undefined, undefined, undefined, undefined, {
       maxTurns: BROWSER_MAX_TURNS,
       keepRecentToolOutputs: 4,
       ...(signal ? { signal } : {}),
@@ -349,6 +349,11 @@ const TIMEOUT = Symbol('timeout');
  * and returns the sub-agent's final message, or null when it ran out of time.
  * Throws on a browser error.
  */
+async function withJobFields<T>(jobFields: string[], fn: () => Promise<T>): Promise<T> {
+  const { withLlmContext, currentLlmContext } = await import('./lib/llm-context.js');
+  return withLlmContext({ ...currentLlmContext(), jobFields }, fn);
+}
+
 const STOPPED_RUN = Symbol('stopped');
 const closeJobTab = async () => (await import('./tools/browser.js')).releaseGroupTab('booking');
 
@@ -366,6 +371,8 @@ export async function runBrowserSubAgent(
     actionId?: number;
     /** Heartbeat refs, so "on it" is only said while the run is live (lib/heartbeat.ts). */
     refs?: string[];
+    /** What the owner approved for this job: its account numbers may reach the model (src/lib/redact.ts). */
+    jobFields?: string[];
   } = {},
 ): Promise<string | null> {
   const d = deps;
@@ -404,7 +411,9 @@ export async function runBrowserSubAgent(
     const pulse = setInterval(() => beat(...refs), 5_000);
     hooks.onStart?.();
     try {
-      const res = await Promise.race([withTimeout(d.runBrowser(prompt, ctl.signal), timeoutMs), stopped]);
+      // The job's own fields ride along, so the model client lets their account numbers through (src/lib/redact.ts).
+      const run = () => d.runBrowser(prompt, ctl.signal);
+      const res = await Promise.race([withTimeout(hooks.jobFields?.length ? withJobFields(hooks.jobFields, run) : run(), timeoutMs), stopped]);
       return res === STOPPED_RUN ? null : res;
     } finally {
       clearInterval(watch);

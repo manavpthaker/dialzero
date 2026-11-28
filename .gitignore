@@ -19,6 +19,8 @@ auth_state/
 /data/meeting-state.json
 /data/soccer-reminders/
 /logs/*.log
+# Database backups made by scripts (people-merge, mask-stored-codes) hold personal data.
+/backups/
 
 # Onboarding-generated personal config (created by `npm run onboard`). These hold
 # the operator's name, people, voice, and facts — never commit them. The repo

@@ -33,6 +33,11 @@ export interface LlmCallContext {
   caller: string;
   lane: LlmLane;
   groupKey?: string;
+  /**
+   * The job's own fields the owner approved (a website job's task and the details they chose to share): an account or
+   * member number in these exact strings reaches the model; passwords, PINs, codes and SSNs still don't (src/lib/redact.ts).
+   */
+  jobFields?: string[];
 }
 
 const store = new AsyncLocalStorage<LlmCallContext>();
