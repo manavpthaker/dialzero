@@ -6,6 +6,7 @@ import { getOwner } from '../config.js';
 import { describeOpenItems, describeItem, stopItem, answerItem, changeItem, doneItem, undoItem } from '../jobs.js';
 import { ownerWordsFor } from '../lib/redact.js';
 import { clearByText, learnedRulesText } from '../items/clear.js';
+import { markLooksDoneByText } from '../inbox-done.js';
 
 const isOwner = (c?: ToolContext) => !!c?.userId && c.userId === getOwner().id;
 
@@ -119,6 +120,20 @@ export const jobTools: ToolDef[] = [
       if (!isOwner(context)) return 'Only the owner can clear things from their list.';
       const i = input as { which?: string; reason?: string };
       return clearByText(String(i.which ?? ''), i.reason ? String(i.reason) : null);
+    },
+  },
+  {
+    definition: {
+      name: 'mark_looks_done',
+      description: 'The owner says "mark it done" (or "yes, that\'s done") to a "Looks done: …" line from email: the task it names closes as theirs, with the email as its proof. "which" = their words for the task; blank if only one Looks done line is open. Reply with the one line it returns.',
+      input_schema: {
+        type: 'object' as const,
+        properties: { which: { type: 'string', description: 'Their words for the task, e.g. "the gutter bill". Blank if only one is open.' } },
+      },
+    },
+    handler: async (input, context) => {
+      if (!isOwner(context)) return 'Only the owner can mark things done.';
+      return markLooksDoneByText(String((input as { which?: string }).which ?? ''));
     },
   },
   {

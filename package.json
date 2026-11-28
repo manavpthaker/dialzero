@@ -122,6 +122,7 @@
     "test:self-alerts": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-self-alerts.ts",
     "test:email-focus": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-email-focus.ts",
     "test:auto-close": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-auto-close.ts",
+    "test:inbox-done": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-inbox-done.ts",
     "items:mirror": "tsx scripts/items-mirror.ts",
     "items:ingest-log": "tsx scripts/items-ingest-log.ts",
     "items:embed": "tsx scripts/items-embed.ts",

@@ -77,11 +77,12 @@ export function undoClose(itemId: string, w: Who, o: MoveOpts = {}) {
   return applyCommand({ type: 'undo_close', item: itemId, by: w.by, reason: w.reason.slice(0, 300), source: w.source, sourceKey: o.sourceKey ?? keyOf(w.source, `undo:${itemId}`), ...(o.skipRefs ? { skipRefs: o.skipRefs } : {}) });
 }
 
-/** Close the thing an old row stands for: its item when it has one (the rows follow), else the row alone. */
-export function closeRef(ref: string, to: CloseTo, w: Who): { item: string | null; changed: boolean } {
+/** Close the thing an old row stands for: its item when it has one (the rows follow), else the row alone.
+ *  evidence: what showed it (an email); the row's own ref when not given. */
+export function closeRef(ref: string, to: CloseTo, w: Who, o: { evidence?: string } = {}): { item: string | null; changed: boolean } {
   const its = itemsOn() ? itemsOf(ref).filter((i) => isOpen(i.state)) : [];
   let changed = false;
-  for (const it of its) changed = move(it.id, to, w, { evidence: ref, follows: true }).changed || changed;
+  for (const it of its) changed = move(it.id, to, w, { evidence: o.evidence ?? ref, follows: true }).changed || changed;
   if (rowOpen(ref)) { closeRow(ref, to, w); changed = true; }
   return { item: its[0]?.id ?? itemsOf(ref)[0]?.id ?? null, changed };
 }

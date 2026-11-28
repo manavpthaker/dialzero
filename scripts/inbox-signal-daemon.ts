@@ -26,6 +26,7 @@ import { automationsOff, automationAllowed } from '../src/lib/automations-off.js
 import { isOwnedOn, moduleFor } from '../src/modules.js';
 import { catchUpDone, lookbackFor } from '../src/catch-up.js';
 import { focusMode, focusPass, replyCheck, type Deps as FocusDeps } from '../src/email-focus.js';
+import { settleFromMail, type Mail } from '../src/inbox-done.js';
 
 // Tier 2 — proactive inbox-signal extraction daemon.
 //
@@ -57,7 +58,8 @@ import { focusMode, focusPass, replyCheck, type Deps as FocusDeps } from '../src
 //      so the cursor always advances and nothing is reprocessed.
 //
 //   Also on each tick, before step 2: email focus (src/email-focus.ts, EMAIL_FOCUS, off by default) turns mail
-//   that needs the owner's reply into a reply_owed item and closes it when they reply.
+//   that needs the owner's reply into a reply_owed item and closes it when they reply; and the task check
+//   (src/inbox-done.ts, INBOX_DONE) settles an open task only when an email from its company shows it done.
 //
 // Surfacing is otherwise free: tasks ride heartbeat.ts, facts ride brain-pulse.
 
@@ -84,6 +86,7 @@ interface EmailRow {
   message_id: string; // opaque provider message ID
   preview: string;    // From / Subject / snippet, truncated
   from: string | null; // the sender's address
+  mail: Mail;          // what email focus and the task check read
 }
 
 function previewOf(m: EmailMessage): string {
@@ -102,7 +105,8 @@ async function enumerateNewEmails(): Promise<EmailRow[]> {
     // After an outage the look-back reads the whole missed window (src/catch-up.ts).
     const wide = lookbackFor();
     all = (await source.listRecent({ newerThan: wide.days ? `${wide.days}d` : WINDOW, limit: Math.max(BATCH, wide.max ?? 0) }))
-      .map((m) => ({ message_id: m.id, preview: previewOf(m), from: m.fromEmail }));
+      .map((m) => ({ message_id: m.id, preview: previewOf(m), from: m.fromEmail,
+        mail: { id: m.id, from: m.from, fromEmail: m.fromEmail, subject: m.subject, snippet: m.snippet, date: m.date } }));
   } catch (err) {
     log(`enumerate: ${err instanceof Error ? err.message.split('\n')[0] : err}`);
     return [];
@@ -167,6 +171,15 @@ async function focusStep(rows: EmailRow[]): Promise<void> {
     const rc = await replyCheck(deps);
     if (rc.checked) log(`email-focus replies: ${JSON.stringify(rc)}`);
   } catch (err) { log(`email-focus failed: ${err instanceof Error ? err.message : err}`); }
+}
+
+/** New mail that shows an open task is done (src/inbox-done.ts, INBOX_DONE log | on). No model. */
+function settleStep(rows: EmailRow[]): void {
+  if (!rows.length || TEST_MODE) return;
+  try {
+    const r = settleFromMail(rows.map((x) => x.mail), { log });
+    if (r.matched) log(`inbox-done: ${JSON.stringify(r)}`);
+  } catch (err) { log(`inbox-done failed: ${err instanceof Error ? err.message : err}`); }
 }
 
 // ── Step 3: OpenAI extraction ────────────────────────────────────────────────
@@ -436,8 +449,9 @@ async function tick(): Promise<void> {
   }
 
   const rows = await enumerateNewEmails();
-  // Before the signal pass, so a failure there never hides a reply owed.
+  // Before the signal pass, so a failure there never hides a reply owed or a task the mail settled.
   await focusStep(rows);
+  settleStep(rows);
   if (!rows.length) {
     if (TEST_MODE) log('tick: no new emails');
     else await catchUpDone(0, 0);
