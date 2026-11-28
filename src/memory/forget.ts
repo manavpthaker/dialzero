@@ -10,6 +10,9 @@
 //                its identifiers, names, links and merges; the name as a nickname on anyone; the open questions that
 //                mention it; who the owner looked up (src/frecency.ts); the raw handles of forgotten record entries.
 //                Contact rows themselves are never deleted here (that's the owner's address book)
+//   items        an item whose title, duties or history carry the words, or that is with a forgotten person, keeps its
+//                state but loses its words (title "(forgotten)", reasons and labels blanked, the person cleared), so the
+//                list never rebuilds it; evidence pointing at a forgotten record entry goes (src/items/store.ts)
 // First a preview with counts per store; nothing changes until the owner confirms.
 import db, { deleteFacts, factsForSubject } from '../db.js';
 import { ensureEpisodes, hasTable } from './episodes.js';
@@ -18,7 +21,7 @@ import { ensureStatements } from './statements.js';
 import { markForgotten } from './forgotten.js';
 
 export interface ForgetAsk { factIds?: number[]; subject?: string; phrase?: string }
-export interface ForgetPlan { factIds: number[]; statementIds: number[]; episodeIds: string[]; episodeRefs: string[]; pageIds: number[]; thingIds: number[]; identityKeys: string[]; preview: string[] }
+export interface ForgetPlan { factIds: number[]; statementIds: number[]; episodeIds: string[]; episodeRefs: string[]; pageIds: number[]; thingIds: number[]; identityKeys: string[]; itemIds?: string[]; preview: string[] }
 
 const MIN_PHRASE = 3;
 const pageTable = () => hasTable('context_pages');
@@ -64,24 +67,38 @@ export function forgetPlan(ask: ForgetAsk): ForgetPlan {
   const pageIds = subject && pageTable() ? (db.prepare('SELECT id FROM context_pages WHERE title = ? COLLATE NOCASE OR key = ? COLLATE NOCASE').all(subject, subject) as Array<{ id: number }>).map((r) => r.id) : [];
   const thingIds = subject && thingTable() ? (db.prepare('SELECT id FROM entities WHERE name = ? COLLATE NOCASE').all(subject) as Array<{ id: number }>).map((r) => r.id) : [];
   const idKeys = identityKeys(subject, phrase);
+  const itemIds = itemsFor(subject, phrase, idKeys);
   const preview = [
     ...idKeys.filter((k) => k.startsWith('node:')).map((k) => `person or company record ${k.slice(5)}`),
     ...facts.slice(0, 15).map((f) => `fact #${f.id} ${f.subject} ${f.predicate}: ${f.object}`),
     ...eps.slice(0, 10).map((e) => `record ${e.source_ref}: ${e.head}`),
   ];
-  return { factIds, statementIds: [...statementIds], episodeIds, episodeRefs: eps.map((e) => e.source_ref), pageIds, thingIds, identityKeys: idKeys, preview };
+  return { factIds, statementIds: [...statementIds], episodeIds, episodeRefs: eps.map((e) => e.source_ref), pageIds, thingIds, identityKeys: idKeys, itemIds, preview };
+}
+
+/** Items that carry the words (title, duty, history) or are with a person record being forgotten. */
+function itemsFor(subject: string, phrase: string, idKeys: string[]): string[] {
+  if (!hasTable('items')) return [];
+  const out = new Set<string>();
+  for (const w of [subject, phrase].filter((x) => x.length >= MIN_PHRASE)) {
+    for (const r of db.prepare('SELECT id FROM items WHERE instr(lower(title), lower(?)) > 0').all(w) as Array<{ id: string }>) out.add(r.id);
+    if (hasTable('item_duties')) for (const r of db.prepare('SELECT item_id AS id FROM item_duties WHERE instr(lower(label), lower(?)) > 0').all(w) as Array<{ id: string }>) out.add(r.id);
+    if (hasTable('item_events')) for (const r of db.prepare('SELECT DISTINCT item_id AS id FROM item_events WHERE instr(lower(reason), lower(?)) > 0 OR instr(lower(COALESCE(data, \'\')), lower(?)) > 0').all(w, w) as Array<{ id: string }>) out.add(r.id);
+  }
+  for (const k of idKeys) if (k.startsWith('node:')) for (const r of db.prepare('SELECT id FROM items WHERE counterparty_entity_id IN (?, ?)').all(`people:${k.slice(5)}`, k.slice(5)) as Array<{ id: string }>) out.add(r.id);
+  return [...out];
 }
 
 export function forgetCounts(p: ForgetPlan): string {
-  const parts: Array<[number, string, string]> = [[p.factIds.length, 'fact', 'facts'], [p.statementIds.length, 'statement', 'statements'], [p.episodeIds.length, 'record entry', 'record entries'], [p.pageIds.length, 'page', 'pages'], [p.thingIds.length, 'thing', 'things'], [(p.identityKeys ?? []).filter((k) => !k.startsWith('opens:')).length, 'people entry', 'people entries']];
+  const parts: Array<[number, string, string]> = [[p.factIds.length, 'fact', 'facts'], [p.statementIds.length, 'statement', 'statements'], [p.episodeIds.length, 'record entry', 'record entries'], [p.pageIds.length, 'page', 'pages'], [p.thingIds.length, 'thing', 'things'], [(p.identityKeys ?? []).filter((k) => !k.startsWith('opens:')).length, 'people entry', 'people entries'], [(p.itemIds ?? []).length, 'list item', 'list items']];
   const out = parts.filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
   return out.length ? out.join(', ') : 'nothing';
 }
 
 /** Forget what the plan lists. Returns the counts actually removed. */
-export function applyForget(p: ForgetPlan): { facts: number; statements: number; record: number; pages: number; things: number; people: number } {
+export function applyForget(p: ForgetPlan): { facts: number; statements: number; record: number; pages: number; things: number; people: number; items: number } {
   ensureEpisodes(); ensureStatements();
-  const out = { facts: 0, statements: 0, record: 0, pages: 0, things: 0, people: 0 };
+  const out = { facts: 0, statements: 0, record: 0, pages: 0, things: 0, people: 0, items: 0 };
   out.facts = deleteFacts(p.factIds);
   removeDocs(p.factIds.map((id) => `facts:${id}`));
   db.transaction(() => {
@@ -132,6 +149,18 @@ export function applyForget(p: ForgetPlan): { facts: number; statements: number;
       } else if (kind === 'opens') {
         db.prepare("DELETE FROM frecency_opens WHERE target_type = 'person' AND target_ref = ?").run(a);
       }
+    }
+    if (hasTable('items')) {
+      for (const id of p.itemIds ?? []) {
+        out.items += db.prepare("UPDATE items SET title = '(forgotten)', counterparty_entity_id = NULL WHERE id = ?").run(id).changes;
+        db.prepare("UPDATE item_duties SET label = '(forgotten) ' || id, slots = '{}' WHERE item_id = ?").run(id);
+        db.prepare("UPDATE item_events SET reason = '(forgotten)', data = NULL WHERE item_id = ?").run(id);
+        db.prepare('DELETE FROM item_labels WHERE item_id = ?').run(id);
+        if (hasTable('item_search')) db.prepare('DELETE FROM item_search WHERE item_id = ?').run(id);
+      }
+      // Evidence that points at a forgotten record entry goes with it.
+      for (const id of p.episodeIds) db.prepare('DELETE FROM item_evidence WHERE episode_id = ?').run(id);
+      for (const ref of p.episodeRefs) db.prepare("DELETE FROM item_evidence WHERE ref = ? AND role <> 'origin'").run(ref);
     }
   })();
   removeDocs(p.episodeRefs);

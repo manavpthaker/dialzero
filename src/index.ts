@@ -138,6 +138,8 @@ async function main() {
     ['disk-watch', startDiskWatch],
     // The first start after a reboot: noted, so the next check-in and replies say so for a day.
     ['reboot-watch', startRebootWatch],
+    // The one list: old rows become items every minute, snoozes and check-backs wake every 15 (ITEMS_ENABLED).
+    ['items', () => { void import('./items/wake.js').then((m) => m.startItems()).catch((err) => console.error('[items] start:', err)); }],
     // The record (episodes) fills live every few minutes, and its search index with it (EPISODES_ENABLED).
     ['episodes', () => { void import('./memory/episodes-live.js').then((m) => m.startEpisodesLive()).catch((err) => console.error('[episodes] start:', err)); }],
   ];

@@ -3,7 +3,7 @@
 
 import type { ToolDef, ToolContext } from './index.js';
 import { getOwner } from '../config.js';
-import { describeOpenItems, describeItem, stopItem, answerItem, changeItem } from '../jobs.js';
+import { describeOpenItems, describeItem, stopItem, answerItem, changeItem, doneItem, undoItem } from '../jobs.js';
 import { ownerWordsFor } from '../lib/redact.js';
 
 const isOwner = (c?: ToolContext) => !!c?.userId && c.userId === getOwner().id;
@@ -26,7 +26,7 @@ export const jobTools: ToolDef[] = [
   {
     definition: {
       name: 'stop_job',
-      description: 'Stop something you are doing for the owner, right now (a website job mid-run, a call errand, a follow-up). USE WHEN they say stop / cancel / never mind / forget it about something in progress. "which" = their words for it (e.g. "plaud"); blank if only one thing is going. Reply with the one line it returns.',
+      description: 'Stop something you are doing for the owner, right now (a website job mid-run, a call errand, a follow-up). It closes on their list and everything working on it stops. USE WHEN they say stop / cancel / never mind / forget it about something in progress. "which" = their words for it (e.g. "the gutter calls"); blank if only one thing is going. Reply with the one line it returns.',
       input_schema: {
         type: 'object' as const,
         properties: { which: { type: 'string', description: 'Their words for the job, e.g. "the plaud thing".' } },
@@ -72,6 +72,34 @@ export const jobTools: ToolDef[] = [
     handler: async (input, context) => {
       if (!isOwner(context)) return 'Only the owner can change jobs.';
       return changeItem(String(input.which ?? ''), String(input.change ?? ''));
+    },
+  },
+  {
+    definition: {
+      name: 'mark_done',
+      description: 'The owner says something on their list is finished ("the roof quote is done", "X done", "that\'s handled"). It closes on their list and anything still working on it stops. For a task (a to-do) use complete_task instead. "which" = their words for it; blank if only one thing is open. Reply with the one line it returns.',
+      input_schema: {
+        type: 'object' as const,
+        properties: { which: { type: 'string', description: 'Their words for it, e.g. "the gutter calls".' } },
+      },
+    },
+    handler: async (input, context) => {
+      if (!isOwner(context)) return 'Only the owner can mark things done.';
+      return doneItem(String(input.which ?? ''));
+    },
+  },
+  {
+    definition: {
+      name: 'undo_done',
+      description: 'Undo the owner\'s latest close on their list (a done, a stop or a clear) from the last 7 days: it comes back exactly as it was, with the work under it. USE WHEN they say "undo that", "bring it back", "I didn\'t mean to stop that". "which" = their words for it; blank = the latest one.',
+      input_schema: {
+        type: 'object' as const,
+        properties: { which: { type: 'string', description: 'Their words for it; blank for the latest close.' } },
+      },
+    },
+    handler: async (input, context) => {
+      if (!isOwner(context)) return 'Only the owner can undo.';
+      return undoItem(String(input.which ?? ''));
     },
   },
 ];

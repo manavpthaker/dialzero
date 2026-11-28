@@ -12,10 +12,13 @@
 
 import { beat, isLive, workRefs } from './lib/heartbeat.js';
 import {
-  insertJob, getJob, getJobByRef, patchJob, addJournal, getJournal, listOpenJobRows, listErrands, listRecentJobRows, getMemory, setMemory,
+  insertJob, getJob, getJobByRef, patchJob, addJournal, getJournal, listRecentJobRows, getMemory, setMemory,
   type JobRow, type ErrandRow,
 } from './db.js';
 import { getTimezone } from './config.js';
+import type { RowWho } from './items/follow-hook.js';
+import { nativeOpenItems, openErrandRows, openJobRows } from './items/open-work.js';
+import type { ItemRow } from './items/store.js';
 
 export type WaitNeed = 'login' | 'code' | 'link' | 'decision' | 'info';
 export type ItemStatus = 'waiting_on_you' | 'working' | 'watching';
@@ -39,6 +42,21 @@ interface KindHooks {
 }
 const hooks: Record<string, KindHooks> = {};
 export function registerJobKind(kind: string, h: KindHooks): void { hooks[kind] = { ...hooks[kind], ...h }; }
+/** Pick a job back up through its kind (an undo of a stop). */
+export function resumeJobKind(id: number): void {
+  const j = getJob(id);
+  const resume = j ? hooks[j.kind]?.resume : undefined;
+  if (j && resume) setTimeout(() => resume(getJob(id)!), 200);
+}
+/** Stop a job through its engine (a running website job is aborted), then close its row. Returns the engine's line. */
+export async function stopJobById(id: number, why: string): Promise<string | null> {
+  const job = getJob(id);
+  if (!job || !['working', 'waiting_on_you', 'watching'].includes(job.status)) return null;
+  const stop = hooks[job.kind]?.stop;
+  const said = stop ? await stop(job) : '';
+  if (['working', 'waiting_on_you', 'watching'].includes(getJob(id)?.status ?? '')) finishJob(id, 'stopped', why);
+  return said || `Stopped: ${job.title.replace(/\.$/, '')}.`;
+}
 
 // ── Lifecycle ────────────────────────────────────────────────────────────────
 
@@ -82,8 +100,9 @@ export function waitOnOwner(id: number, need: WaitNeed, ask: string, codeHost?: 
   journal(id, 'ask', `(${need}) ${ask}`);
 }
 
-export function finishJob(id: number, status: 'done' | 'failed' | 'stopped', outcome: string): void {
-  patchJob(id, { status, outcome: outcome.trim().slice(0, 400), waiting_for: null, ask: null, answer: null, finished_at: new Date().toISOString() });
+export function finishJob(id: number, status: 'done' | 'failed' | 'stopped', outcome: string, who?: RowWho): void {
+  // Its item closes with it (db.ts tells src/items/close.ts).
+  patchJob(id, { status, outcome: outcome.trim().slice(0, 400), waiting_for: null, ask: null, answer: null, finished_at: new Date().toISOString() }, who ? { who } : undefined);
   journal(id, status, outcome);
 }
 
@@ -127,7 +146,7 @@ export function extractCode(text: string): string | null {
 // ── One list across engines ──────────────────────────────────────────────────
 
 export interface OpenItem {
-  key: string;            // job:N | errand:N
+  key: string;            // job:N | errand:N | item:<id> (an item with no old row)
   title: string;
   status: ItemStatus;
   line: string;           // plain words, no numbers or ids
@@ -176,11 +195,32 @@ export function isSilentErrand(r: { envelope_json: string }): boolean {
   try { return (JSON.parse(r.envelope_json) as { silent?: boolean }).silent === true; } catch { return false; }
 }
 
+// Items with no old row (a reply owed, a check only the owner can fix, a "stop making these?" question) say their own
+// line; their kinds register how they read, answer and stop (src/items/*). Default: the title, and stop drops it.
+interface NativeHooks {
+  line?: (it: ItemRow) => string;
+  answer?: (it: ItemRow, answer: string) => Promise<string | null> | string | null;
+  stop?: (it: ItemRow) => Promise<string> | string;
+}
+const nativeHooks: Record<string, NativeHooks> = {};
+export function registerItemKind(kind: string, h: NativeHooks): void { nativeHooks[kind] = { ...nativeHooks[kind], ...h }; }
+
+function nativeItem(it: ItemRow): OpenItem {
+  const status: ItemStatus = it.state === 'needs_you' ? 'waiting_on_you' : it.state === 'working' ? 'working' : 'watching';
+  const line = nativeHooks[it.kind]?.line?.(it) ?? (status === 'waiting_on_you' ? `${it.title} Waiting on you.` : it.title);
+  return { key: `item:${it.id}`, title: it.title, status, line, ...(status === 'waiting_on_you' ? { ask: it.title } : {}), since: it.updated_at };
+}
+
+/**
+ * Open jobs and calls: which are open is their items' say (src/items/open-work.ts), the words and the ask are the
+ * rows'. A job whose item is open though the row ended shows with the item's state. Then items with no old row.
+ */
 export function openItems(): OpenItem[] {
   const items = [
     // Practice runs are tests: never in the owner's list, check-ins, or reply context.
-    ...listOpenJobRows(60).filter((j) => !j.title.startsWith('Practice:')).map(jobItem),
-    ...listErrands({ open: true, limit: 20 }).filter((r) => !isSilentErrand(r)).slice(0, 10).map(errandItem),
+    ...openJobRows(60).filter((j) => !j.title.startsWith('Practice:')).map(jobItem),
+    ...openErrandRows(20).filter((r) => !isSilentErrand(r)).slice(0, 10).map(errandItem),
+    ...nativeOpenItems().map(nativeItem),
   ];
   const order: Record<ItemStatus, number> = { waiting_on_you: 0, working: 1, watching: 2 };
   return items.sort((a, b) => order[a.status] - order[b.status]);
@@ -232,6 +272,7 @@ export async function describeItem(whichText: string): Promise<string> {
   if ('item' in m) {
     const [kind, idStr] = m.item.key.split(':');
     const id = Number(idStr);
+    if (kind === 'item') return describeNative(idStr);
     if (kind === 'errand') {
       const { getErrand, getErrandEvents } = await import('./db.js');
       const { describeErrand } = await import('./errands.js');
@@ -263,6 +304,11 @@ export async function answerItem(whichText: string, answer: string): Promise<str
   if ('ambiguous' in m) return `More than one thing is waiting on them. Ask which, in plain words: ${which(m.ambiguous)}?`;
   const [kind, idStr] = m.item.key.split(':');
   const id = Number(idStr);
+  if (kind === 'item') {
+    const it = (await import('./items/store.js')).getItem(idStr);
+    const own = it ? await nativeHooks[it.kind]?.answer?.(it, answer) : null;
+    return own ?? `Noted. If that settles "${m.item.title.replace(/\.$/, '')}", call mark_done for it; otherwise handle their message normally.`;
+  }
   if (kind === 'errand') {
     const { addErrandNote } = await import('./errands.js');
     addErrandNote(id, answer);
@@ -323,16 +369,90 @@ export async function stopItem(whichText: string): Promise<string> {
   if ('ambiguous' in m) return `Ask which one to stop, in plain words: ${which(m.ambiguous)}?`;
   const [kind, idStr] = m.item.key.split(':');
   const id = Number(idStr);
+  if (kind === 'item') return (await viaItem(m.item.key, 'dropped', 'the owner said stop')) ?? 'That one has already closed.';
+  // Its engine stops it (a running website job is aborted, a call is cancelled); the row closing drops its item as the
+  // owner's stop, and everything else under the item stops with it (src/items/close.ts).
+  const { setNextWho } = await import('./items/follow-hook.js');
+  setNextWho(m.item.key, { ...OWNER_TEXT, reason: 'the owner said stop' });
   if (kind === 'errand') {
     const { cancelErrand } = await import('./errands.js');
     cancelErrand(id);
     return `Stopped: ${m.item.title.replace(/\.$/, '')}.`;
   }
-  const job = getJob(id)!;
-  const stop = hooks[job.kind]?.stop;
-  const said = stop ? await stop(job) : '';
-  if (getJob(id)?.status !== 'stopped') finishJob(id, 'stopped', 'Stopped by the owner.');
-  return said || `Stopped: ${job.title.replace(/\.$/, '')}.`;
+  return (await stopJobById(id, 'Stopped by the owner.')) ?? `Stopped: ${m.item.title.replace(/\.$/, '')}.`;
+}
+
+/** The owner's item for an open list entry: its own item, made now by the mirror if it has none yet. */
+async function itemOfKey(key: string): Promise<ItemRow | null> {
+  const { itemsOn } = await import('./items/follow-hook.js');
+  if (!itemsOn()) return null;
+  const store = await import('./items/store.js');
+  const [kind, id] = key.split(':');
+  if (kind === 'item') return store.getItem(id) ?? null;
+  let it = store.itemForRef(key);
+  if (!it) { (await import('./items/mirror.js')).mirrorPass(); it = store.itemForRef(key); }
+  return it ?? null;
+}
+const OWNER_TEXT = { by: 'owner' as const, source: 'owner-text', his: true };
+/** Close (done) or drop an open entry through its item; the rows follow. Null when there's no item to move. */
+async function viaItem(key: string, to: 'done' | 'dropped', reason: string): Promise<string | null> {
+  const it = await itemOfKey(key);
+  if (!it) return null;
+  const { isOpenState } = await import('./items/store.js');
+  if (!isOpenState(it.state)) return null;
+  const close = await import('./items/close.js');
+  const [kind] = key.split(':');
+  if (to === 'dropped' && kind === 'item') {
+    const own = nativeHooks[it.kind]?.stop;
+    if (own) return own(it);
+  }
+  const r = to === 'done' ? close.closeItem(it.id, { ...OWNER_TEXT, reason }, { evidence: key }) : close.dropItem(it.id, { ...OWNER_TEXT, reason }, { evidence: key });
+  if (!r.changed) return null;
+  return `${to === 'done' ? 'Done' : 'Stopped'}: ${it.title.replace(/\.$/, '')}.`;
+}
+
+/** "X done": the owner says a thing is finished. It closes on their list and the work under it stops. */
+export async function doneItem(whichText: string): Promise<string> {
+  const m = matchItem(whichText);
+  if ('none' in m) return 'Nothing matching is open. If it was a task, use complete_task.';
+  if ('ambiguous' in m) return `Ask which one is done, in plain words: ${which(m.ambiguous)}?`;
+  const said = await viaItem(m.item.key, 'done', 'the owner said done');
+  if (said) return `${said} Tell them in one short line (they can say "undo that" within a week).`;
+  const [kind, idStr] = m.item.key.split(':');
+  if (kind === 'job') { finishJob(Number(idStr), 'done', 'The owner said it was done.'); return `Done: ${m.item.title.replace(/\.$/, '')}.`; }
+  if (kind === 'errand') { const { cancelErrand } = await import('./errands.js'); cancelErrand(Number(idStr)); return `Done: ${m.item.title.replace(/\.$/, '')}.`; }
+  return 'That one has already closed.';
+}
+
+/** "Undo that": the owner's latest close in the last week (or the one their words name) comes back exactly as it was. */
+export async function undoItem(whichText: string): Promise<string> {
+  const { itemsOn } = await import('./items/follow-hook.js');
+  if (!itemsOn()) return 'Undo needs the items list (ITEMS_ENABLED is off).';
+  const store = await import('./items/store.js');
+  store.ensureItems();
+  const db = (await import('./db.js')).default;
+  const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
+  const rows = db.prepare(`SELECT i.*, (SELECT MAX(e.at) FROM item_events e WHERE e.item_id = i.id AND e.type = 'state') AS closed_at FROM items i
+    WHERE i.state IN ('done','dropped','dismissed') AND i.updated_at >= ? ORDER BY i.updated_at DESC LIMIT 30`).all(since) as Array<ItemRow & { closed_at: string }>;
+  const want = tokens(whichText);
+  const pick = want.length
+    ? rows.map((r) => ({ r, s: tokens(r.title).filter((w) => want.some((x) => w.startsWith(x) || x.startsWith(w))).length })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s)[0]?.r
+    : rows[0];
+  if (!pick) return 'Nothing closed in the last week matches. Say so plainly.';
+  const close = await import('./items/close.js');
+  const r = close.undoClose(pick.id, { ...OWNER_TEXT, reason: 'the owner said undo' });
+  if (!r.changed) return `Couldn't undo "${pick.title}": ${r.why ?? 'it has moved since'}.`;
+  return `Back as it was: ${pick.title.replace(/\.$/, '')}. Tell them in one line.`;
+}
+
+/** One item with no old row, in detail: its state, why, and what moved it. */
+async function describeNative(id: string): Promise<string> {
+  const store = await import('./items/store.js');
+  const it = store.getItem(id);
+  if (!it) return 'Not found.';
+  const db = (await import('./db.js')).default;
+  const ev = (db.prepare("SELECT type, reason, at FROM item_events WHERE item_id = ? ORDER BY seq DESC LIMIT 8").all(id) as Array<{ type: string; reason: string; at: string }>).reverse();
+  return `${it.title} (${it.state.replace('_', ' ')})\n\nWhat happened:\n${ev.map((e) => `${e.at.slice(0, 16).replace('T', ' ')} ${e.type}: ${e.reason}`).join('\n')}`;
 }
 
 /** The owner changed a running job ("actually make it 7:30", "skip the export"): the job picks it up now. */
@@ -344,6 +464,7 @@ export async function changeItem(whichText: string, change: string): Promise<str
   if ('ambiguous' in m) return `Ask which one to change, in plain words: ${which(m.ambiguous)}?`;
   const [kind, idStr] = m.item.key.split(':');
   const id = Number(idStr);
+  if (kind === 'item') return `"${m.item.title}" isn't running work; there's nothing to change mid-way.`;
   if (kind === 'errand') {
     const { addErrandNote } = await import('./errands.js');
     return addErrandNote(id, text);
@@ -387,7 +508,7 @@ export async function jobCheckIns(now = Date.now()): Promise<number> {
   const { isQuietHours } = await import('./lib/time-et.js');
   if (isQuietHours()) return 0;
   let sent = 0;
-  for (const j of listOpenJobRows(30)) {
+  for (const j of openJobRows(30)) {
     const key = updateKey(j);
     if (!key || j.title.startsWith('Practice:')) continue;
     const started = Date.parse(j.created_at.includes('T') ? j.created_at : `${j.created_at.replace(' ', 'T')}Z`);

@@ -8,6 +8,8 @@ import { localDayStartUtc } from './lib/time.js';
 import { normalizePhone } from './lib/phone.js';
 import { randomUUID } from 'crypto';
 import { findCode, maskCode } from './lib/redact.js';
+import { rowMoved, rowSnoozed, type RowOpts, type RowWho } from './items/follow-hook.js';
+import { taskStillOpenSql } from './items/open-work.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // Tests and one-off verification can point Assistant at an isolated database.
@@ -2034,6 +2036,7 @@ export function updateEmailOpenLoopState(input: {
   })();
 
   const row = db.prepare('SELECT * FROM email_open_loops WHERE id = ?').get(input.openLoopId) as EmailOpenLoopRow;
+  if (changed) tellRow(`email_open_loops:${input.openLoopId}`, OPEN_LOOP_STATUS, before.status, input.status, undefined);
   return { row, changed };
 }
 
@@ -3691,7 +3694,21 @@ export function createTask(task: {
   return result.lastInsertRowid as number;
 }
 
-export function updateTaskStatus(taskId: number, status: string, notes?: string) {
+// The open statuses of each old table (src/items/close-rows.ts reads these too): a row moving across them tells its
+// item (src/items/follow-hook.ts), so the one list follows whoever wrote the row.
+export const OPEN_TASK_STATUS = ['open', 'in_progress', 'waiting'];
+export const OPEN_JOB_STATUS = ['working', 'waiting_on_you', 'watching'];
+export const OPEN_ACTION_STATUS = ['proposed', 'confirmed', 'executing'];
+export const OPEN_ERRAND_STATUS = ['active', 'waiting'];
+export const OPEN_LOOP_STATUS = ['open', 'drafted'];
+const rowStatusOf = (table: string, id: number) => (db.prepare(`SELECT status FROM ${table} WHERE id = ?`).get(id) as { status: string } | undefined)?.status;
+function tellRow(ref: string, open: string[], from: string | undefined, to: string, o: RowOpts | undefined): void {
+  if (o?.follow === false || from === undefined || open.includes(from) === open.includes(to)) return;
+  rowMoved(ref, { ...(o?.who ?? { by: 'rule', source: `${ref.split(':')[0]}-row` }), from });
+}
+
+export function updateTaskStatus(taskId: number, status: string, notes?: string, o?: RowOpts) {
+  const from = rowStatusOf('tasks', taskId);
   if (status === 'done' || status === 'cancelled') {
     db.prepare(
       "UPDATE tasks SET status = ?, notes = COALESCE(?, notes), completed_at = datetime('now'), updated_at = datetime('now') WHERE id = ?"
@@ -3701,6 +3718,10 @@ export function updateTaskStatus(taskId: number, status: string, notes?: string)
       "UPDATE tasks SET status = ?, notes = COALESCE(?, notes), updated_at = datetime('now') WHERE id = ?"
     ).run(status, notes || null, taskId);
   }
+  if (from !== status && ['open', 'in_progress', 'waiting'].includes(status) && from && !OPEN_TASK_STATUS.includes(from)) {
+    db.prepare('UPDATE tasks SET completed_at = NULL WHERE id = ?').run(taskId);
+  }
+  tellRow(`task:${taskId}`, OPEN_TASK_STATUS, from, status, o);
 }
 
 export function getTaskById(taskId: number): Task | undefined {
@@ -3760,7 +3781,7 @@ export function getTasksWithGoogleMapping(): Task[] {
 }
 
 export function getOpenTasks(groupId?: string, assignee?: string): Task[] {
-  let query = "SELECT * FROM tasks WHERE status IN ('open', 'in_progress')";
+  let query = `SELECT * FROM tasks WHERE status IN ('open', 'in_progress') AND ${taskStillOpenSql()}`;
   const params: string[] = [];
   if (groupId) { query += ' AND group_id = ?'; params.push(groupId); }
   if (assignee) { query += ' AND assignee = ?'; params.push(assignee); }
@@ -3811,6 +3832,7 @@ const DECAY_HOURS_CASE: string = (() => {
 const DECAY_ELIGIBLE = `
        AND (snoozed_until IS NULL OR snoozed_until <= datetime('now'))
        AND retired_at IS NULL
+       AND __ITEM_OPEN__
        AND NOT EXISTS (
          SELECT 1 FROM email_open_loops eol
          WHERE eol.task_id = tasks.id
@@ -3818,6 +3840,8 @@ const DECAY_ELIGIBLE = `
        )
        AND (last_surfaced_at IS NULL
             OR datetime(last_surfaced_at, '+' || (${DECAY_HOURS_CASE}) || ' hours') <= datetime('now'))`;
+/** DECAY_ELIGIBLE with the item check filled in at call time (the items table may be made after this file loads). */
+const decayEligible = () => DECAY_ELIGIBLE.replace('__ITEM_OPEN__', taskStillOpenSql());
 
 // Default-filtered versions used by the heartbeat + morning brief — exclude
 // snoozed/retired tasks and tasks within their (decaying) resurface gap, and
@@ -3829,7 +3853,7 @@ export function getOverdueTasks(): Task[] {
      WHERE status IN ('open', 'in_progress')
        AND due_date IS NOT NULL AND due_date < datetime('now')
        AND COALESCE(surface_count,0) < ${RETIRE_AT_SURFACE_COUNT}
-       ${DECAY_ELIGIBLE}
+       ${decayEligible()}
      ORDER BY due_date ASC`
   ).all() as Task[];
 }
@@ -3841,7 +3865,7 @@ export function getTasksDueSoon(hours: number): Task[] {
        AND due_date IS NOT NULL
        AND due_date BETWEEN datetime('now') AND datetime('now', '+' || ? || ' hours')
        AND COALESCE(surface_count,0) < ${RETIRE_AT_SURFACE_COUNT}
-       ${DECAY_ELIGIBLE}
+       ${decayEligible()}
      ORDER BY due_date ASC`
   ).all(hours) as Task[];
 }
@@ -3856,7 +3880,7 @@ export function getTasksNeedingDecision(): Task[] {
      WHERE status IN ('open', 'in_progress')
        AND due_date IS NOT NULL AND due_date < datetime('now')
        AND COALESCE(surface_count,0) >= ${RETIRE_AT_SURFACE_COUNT}
-       ${DECAY_ELIGIBLE}
+       ${decayEligible()}
      ORDER BY due_date ASC`
   ).all() as Task[];
 }
@@ -3865,23 +3889,24 @@ export function getTasksNeedingDecision(): Task[] {
 // always show the truth, not the dedup-aware view used by the heartbeat.
 export function getOverdueTasksAll(): Task[] {
   return db.prepare(
-    "SELECT * FROM tasks WHERE status IN ('open', 'in_progress') AND due_date IS NOT NULL AND due_date < datetime('now') ORDER BY due_date ASC"
+    `SELECT * FROM tasks WHERE status IN ('open', 'in_progress') AND ${taskStillOpenSql()} AND due_date IS NOT NULL AND due_date < datetime('now') ORDER BY due_date ASC`
   ).all() as Task[];
 }
 
 export function getTasksDueSoonAll(hours: number): Task[] {
   return db.prepare(
-    `SELECT * FROM tasks WHERE status IN ('open', 'in_progress') AND due_date IS NOT NULL AND due_date BETWEEN datetime('now') AND datetime('now', '+' || ? || ' hours') ORDER BY due_date ASC`
+    `SELECT * FROM tasks WHERE status IN ('open', 'in_progress') AND ${taskStillOpenSql()} AND due_date IS NOT NULL AND due_date BETWEEN datetime('now') AND datetime('now', '+' || ? || ' hours') ORDER BY due_date ASC`
   ).all(hours) as Task[];
 }
 
-export function snoozeTask(taskId: number, untilIso: string): void {
+export function snoozeTask(taskId: number, untilIso: string, who?: RowWho): void {
   // Snoozing is a re-engagement — reset the decay ladder + retirement so the
   // task gets a fresh cycle when the snooze expires (not an instant re-ping at
   // its old, decayed-out cadence).
   db.prepare(
     "UPDATE tasks SET snoozed_until = ?, surface_count = 0, last_surfaced_at = NULL, retired_at = NULL, updated_at = datetime('now') WHERE id = ?"
   ).run(untilIso, taskId);
+  rowSnoozed(`task:${taskId}`, untilIso, who);
 }
 
 export function markTaskSurfaced(taskId: number): void {
@@ -4298,29 +4323,38 @@ export function confirmAction(id: number): void {
     "UPDATE actions SET status = 'confirmed', confirmed_at = datetime('now') WHERE id = ? AND status = 'proposed'"
   ).run(id);
 }
+function actionMoved(id: number, from: string | undefined, o?: RowOpts): void {
+  const to = rowStatusOf('actions', id);
+  if (to) tellRow(`action:${id}`, OPEN_ACTION_STATUS, from, to, o);
+}
 
 export function markActionExecuting(id: number): void {
   db.prepare("UPDATE actions SET status = 'executing' WHERE id = ?").run(id);
 }
 
-export function markActionDone(id: number, r: { outcome: string; outcome_url?: string | null; actual_cost_cents: number }): void {
+export function markActionDone(id: number, r: { outcome: string; outcome_url?: string | null; actual_cost_cents: number }, o?: RowOpts): void {
+  const from = rowStatusOf('actions', id);
   db.prepare(
     "UPDATE actions SET status = 'done', outcome = ?, outcome_url = ?, actual_cost_cents = ?, executed_at = datetime('now') WHERE id = ?"
   ).run(r.outcome, r.outcome_url ?? null, r.actual_cost_cents, id);
+  actionMoved(id, from, o);
 }
 
-export function markActionFailed(id: number, error: string): void {
+export function markActionFailed(id: number, error: string, o?: RowOpts): void {
+  const from = rowStatusOf('actions', id);
   db.prepare(
     "UPDATE actions SET status = 'failed', error = ?, executed_at = datetime('now') WHERE id = ?"
   ).run(error, id);
+  actionMoved(id, from, o);
 }
 
 // Returns true only if the row was in 'proposed'; lets the tool report a clean
 // "already executed / already cancelled" instead of silently no-op'ing.
-export function cancelAction(id: number): boolean {
+export function cancelAction(id: number, o?: RowOpts): boolean {
   const result = db.prepare(
     "UPDATE actions SET status = 'cancelled' WHERE id = ? AND status = 'proposed'"
   ).run(id);
+  if (result.changes > 0) actionMoved(id, 'proposed', o);
   return result.changes > 0;
 }
 
@@ -4567,11 +4601,13 @@ export function getJobByRef(ref: string): JobRow | undefined {
 }
 
 const JOB_COLUMNS = ['title', 'status', 'progress', 'waiting_for', 'ask', 'answer', 'answered_at', 'code_host', 'next_check_at', 'check_spec', 'outcome', 'finished_at'] as const;
-export function patchJob(id: number, patch: Partial<Pick<JobRow, typeof JOB_COLUMNS[number]>>): void {
+export function patchJob(id: number, patch: Partial<Pick<JobRow, typeof JOB_COLUMNS[number]>>, o?: RowOpts): void {
   const keys = (Object.keys(patch) as Array<keyof typeof patch>).filter((k) => (JOB_COLUMNS as readonly string[]).includes(k));
   if (!keys.length) return;
+  const from = patch.status ? rowStatusOf('jobs', id) : undefined;
   db.prepare(`UPDATE jobs SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ?`)
     .run(...keys.map((k) => patch[k] ?? null), id);
+  if (patch.status) tellRow(`job:${id}`, OPEN_JOB_STATUS, from, patch.status, o);
 }
 
 /** Jobs not finished, newest first. */
@@ -4596,8 +4632,10 @@ export function listRecentJobRows(sinceIso: string, limit = 20): JobRow[] {
 }
 
 /** A running action stopped by the owner (cancelAction only covers proposals). */
-export function markActionStopped(id: number, why: string): void {
+export function markActionStopped(id: number, why: string, o?: RowOpts): void {
+  const from = rowStatusOf('actions', id);
   db.prepare("UPDATE actions SET status = 'cancelled', error = ?, executed_at = datetime('now') WHERE id = ? AND status IN ('confirmed', 'executing')").run(why, id);
+  actionMoved(id, from, o);
 }
 
 export default db;
@@ -4637,12 +4675,14 @@ export function getErrand(id: number): ErrandRow | undefined {
 
 /** Only the listed columns can change; updated_at is always stamped. */
 export function updateErrand(id: number, patch: Partial<Pick<ErrandRow,
-  'status' | 'envelope_json' | 'target_idx' | 'calls_made' | 'call_state' | 'call_started_at' | 'next_check_at' | 'outcome' | 'finished_at'>>): void {
+  'status' | 'envelope_json' | 'target_idx' | 'calls_made' | 'call_state' | 'call_started_at' | 'next_check_at' | 'outcome' | 'finished_at'>>, o?: RowOpts): void {
   const keys = Object.keys(patch) as Array<keyof typeof patch>;
   if (!keys.length) return;
+  const from = patch.status ? rowStatusOf('errands', id) : undefined;
   const sets = keys.map((k) => `${k} = ?`).join(', ');
   db.prepare(`UPDATE errands SET ${sets}, updated_at = datetime('now') WHERE id = ?`)
     .run(...keys.map((k) => patch[k] ?? null), id);
+  if (patch.status) tellRow(`errand:${id}`, OPEN_ERRAND_STATUS, from, patch.status, o);
 }
 
 /** Active errands whose next check is due and that aren't mid-call. */
