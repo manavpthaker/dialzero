@@ -120,6 +120,8 @@
     "test:stale-resume": "tsx scripts/test-stale-resume.ts",
     "test:clear": "tsx scripts/test-clear.ts",
     "items:mirror": "tsx scripts/items-mirror.ts",
+    "items:ingest-log": "tsx scripts/items-ingest-log.ts",
+    "test:items-ingest": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-items-ingest.ts",
     "test:item-links": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-item-links.ts",
     "test:capability-health": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-capability-health.ts",
     "test:reboot-watch": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-reboot-watch.ts",
