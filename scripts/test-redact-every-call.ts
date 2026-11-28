@@ -122,7 +122,7 @@ await check('a code is masked before a text is stored; amounts, years, ZIPs and 
   assert.equal(maskCode('Bank: only enter your access code 341795 online. Questions? call 1-800-555-0199.'), 'Bank: only enter your access code •••••• online. Questions? call 1-800-555-0199.');
   assert.equal(maskCode('482 913 is your Example code'), '•••••• is your Example code');
   assert.equal(maskCode('482913 is your Example verification code. @app.example.com #482913'), '•••••• is your Example verification code. @app.example.com #••••••');
-  assert.equal(maskCode('Your code for the $278.04 purchase is 553201 (11/19/2026)'), 'Your code for the $278.04 purchase is •••••• (11/19/2026)');
+  assert.equal(maskCode('Your code for the $42.10 purchase is 482913 (01/12/2026)'), 'Your code for the $42.10 purchase is •••••• (01/12/2026)');
   assert.equal(maskCode('Visit at 241 MAIN ST, SPRINGFIELD, IL 62701-1547 today. Reply with code 1'), 'Visit at 241 MAIN ST, SPRINGFIELD, IL 62701-1547 today. Reply with code 1');
   assert.equal(maskCode('Dinner Thursday? I paid $48.21 in 2026'), 'Dinner Thursday? I paid $48.21 in 2026');
 });
