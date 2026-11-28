@@ -19,6 +19,7 @@ import { applyCommand, type Applied, type Command } from './apply.js';
 import { extractItems, type Extracted, type Extraction } from './extract.js';
 import { keyMatch, link, type Ctx, type LinkResult } from './link.js';
 import { loadSignal, type Signal } from './signals.js';
+import { isBlocked, noteBlocked } from './clear.js';
 import { ensureItems, getItem, OPEN_STATES, type ItemState } from './store.js';
 
 export interface Step { ref: string; action: 'create' | 'attach' | 'nudge' | 'close_duty' | 'close' | 'proof_kept' | 'did_you_mean' | 'none'; item?: string; duty?: string; why: string; tier?: number; confidence?: number }
@@ -123,6 +124,13 @@ function create(sig: Signal, e: Extracted, n: number, counterparty: string | nul
   // The owner's own chat with the assistant: the assistant files what they ask (a task, a job) and the mirror makes its
   // item, so ingest never makes a second one there.
   if (sig.channel === 'main_chat') { steps.push({ ref: sig.ref, action: 'none', why: `the owner's chat: the assistant files it (${e.title})` }); return null; }
+  // A source the owner said to stop (src/items/clear.ts): nothing new from it, and the skip is logged, never silent.
+  const blocked = sig.channel === 'email' && /@/.test(sig.from) ? ['sender', sig.from.toLowerCase()] : sig.channel === 'sms' && sig.chat ? ['chat', sig.chat] : null;
+  if (blocked && isBlocked(blocked[0], blocked[1])) {
+    if (!dry) noteBlocked(blocked[0], blocked[1], `ingest: ${e.title}`);
+    steps.push({ ref: sig.ref, action: 'none', why: `the owner stopped this source (${blocked[0]}): ${e.title}` });
+    return null;
+  }
   if (dry) { steps.push({ ref: sig.ref, action: 'create', why: `would create ${e.kind}: ${e.title}${e.maybe ? ' (maybe)' : ''}` }); return null; }
   const r = cmd({ type: 'create', key: `sig:${sig.ref}:item:${n}`, kind: e.kind, title: e.title, state: stateFor(e), owner: e.owner, by: 'rule',
     reason: `from ${sig.ref}`, source: SOURCE, sourceKey: `${sig.ref}:create:${n}`, at: sig.at, origin: sig.ref, counterparty, dueAt: e.due ?? null,

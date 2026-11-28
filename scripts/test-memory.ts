@@ -232,7 +232,7 @@ await check('forget: a preview with counts first, then facts, statements and rec
   assert.equal(F.forgetCounts(plan), '1 fact, 1 statement, 1 record entry');
   assert.ok(E.episodeByRef(`imessage_log:${momText}`), 'the preview changed nothing');
   const done = F.applyForget(plan);
-  assert.deepEqual(done, { facts: 1, statements: 1, record: 1, pages: 0, things: 0, people: 0, items: 0 });
+  assert.deepEqual(done, { facts: 1, statements: 1, record: 1, pages: 0, things: 0, people: 0, items: 0, rules: 0 });
   assert.equal(E.episodeByRef(`imessage_log:${momText}`), undefined);
   assert.ok(!X.ftsSearch('lawyer will').includes(`imessage_log:${momText}`), 'gone from search');
   E.fillEpisodes(['imessage'], { after: { imessage_log: 0 } });
