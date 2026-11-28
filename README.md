@@ -127,6 +127,10 @@ Your personal files (`.env`, `config/profile.json`, your own `context/` files an
 | "Wake me up at 6:45" | Calls you and keeps you talking until you're actually awake, then goes through your day with you (calendar, clashes, what's due, what's waiting on you) and ends with a plan. |
 | "Hey Siri, ask Milo what's next" (whatever you named it) | Answers out loud from your iPhone, no Messages needed ([docs/VOICE.md](docs/VOICE.md)). |
 | "What did Sam and I talk about on Aug 12?" | Searches your texts by person (every number and email it has for them) and by date. |
+| "What did the plumber say about the leak?" | Searches its own record of your threads, your chats with it, calls, website jobs and Omi conversations, not just what it saved as facts, and quotes what it finds. Codes and passwords are never kept; family-chat texts never go in. Meaning search is optional (`MEMORY_EMBED_MODEL`, off by default). |
+| "What day is 12/6?" / "next Friday" | Works the date out instead of guessing. |
+| "Text Mom" | Finds who that is and what's live with them (her last message, what you owe each other) and offers the obvious reply in one line. Keeps a page per person and per area of your life (home, health, money, work, family, and any you add) with what's true now and who owes whom, read only in your own chat. |
+| "Write the newsletter" (a project with a how-to) | Follows that project's how-to instead of asking you how (your own files, in `context/playbooks/`). |
 | "Ok, what about flights?" (days later) | Picks up the trip you were planning: it keeps a running record of each ongoing topic, so you never have to re-explain. |
 | "What are you working on?" | One short list: what's waiting on you, what it's doing, and what it's keeping an eye on. Say "stop" about any of it. |
 | (nothing, something broke) | Checks itself every morning (AI account credit, email coming in, the morning check-in, and optionally a practice call and a signed-in site) and leads your check-in with anything that isn't working, plus a reboot or a full disk. It says so before promising something it can't do, and only says "on it" while the work is really running. `npm run health` shows every check. |
@@ -137,7 +141,7 @@ Your personal files (`.env`, `config/profile.json`, your own `context/` files an
 | (someone calls its number) | Answers as your receptionist: asks who's calling and why, puts contacts through (you press 1 to take it), and texts you a message from everyone else. Quiet hours and "messages only" are yours to set. |
 | "Put the grocery list on Instacart" | Fills your Instacart carts in Chrome from the shared grocery list, one per store, and stops before checkout: it only builds carts, you place the order. When the delivery receipt lands in your email, it checks off what was bought and clears what you took off at checkout. |
 | A voice memo | Transcribes it and files away what matters. |
-| "What did I tell Alex at lunch?" | If you use [Omi](https://omi.me) to record your conversations, it looks it up, and quietly keeps the promises, to-dos and people from each one (optional). |
+| "What did I tell Alex at lunch?" | If you use [Omi](https://omi.me) to record your conversations, it looks it up, and quietly keeps the promises, to-dos, people and what's true now from each one (optional). Long meetings are read to the end; a show playing, someone else's to-do or household small talk isn't kept. `npm run omi:backfill` re-reads your history with today's rules. |
 | (nothing, you're busy) | Optional, when Messages uses your own Apple ID: keeps a short list of texts you still owe a reply to, things you promised, and plans you agreed to, and drops each one once you've replied. |
 | "How did I do in that call?" | With Omi: how much you talked vs listened, questions, fillers, and 2-3 "you said X, try Y" moments; long work calls get a short debrief, and Sunday's check-in compares the week. |
 
