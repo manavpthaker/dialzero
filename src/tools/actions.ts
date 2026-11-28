@@ -28,6 +28,7 @@ import { prepareErrand, runErrandAction } from '../errands.js';
 import { prepareWebBooking, runWebBookingAction } from '../web-booking.js';
 import { prepareWebTask, runWebTaskAction } from '../web-task.js';
 import { runEmailErrandAction } from './followups.js';
+import { stillWanted } from '../items/actor-guard.js';
 
 type ExecutorResult = { outcome: string; outcome_url?: string; actual_cost_cents: number };
 type Executor = (action: Action) => Promise<ExecutorResult>;
@@ -261,6 +262,8 @@ export const actionTools: ToolDef[] = [
         return `Action #${id} failed: no executor registered for "${row.tool_name}".`;
       }
 
+      // Closed on the owner's list since it was proposed: a late "go" doesn't run it.
+      if (!stillWanted([`action:${id}`], 'action', `${row.summary.slice(0, 80)} (action #${id})`).go) { cancelAction(id); return `Action #${id} was closed on the owner's list, so it didn't run. Propose it again if they still want it.`; }
       confirmAction(id);
       markActionExecuting(id);
       try {

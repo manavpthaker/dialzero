@@ -227,6 +227,9 @@ export const MODULES: ModuleSpec[] = [
     start: ['watchdog', 'stall-watch', 'disk-watch', 'reboot-watch', 'items'],
     env: [
       { key: 'ITEMS_ENABLED', example: 'true', description: 'The one list: tasks, website jobs, calls, proposals, email loops and text loops become one record each, which "what are you working on?", the check-ins and "X done" / "stop" read and close (the work under a thing stops with it). false = each list on its own, exactly as before.' },
+      { key: 'ACTOR_GUARD', example: 'on', description: 'off = calls, website jobs, follow-up emails and job resumes no longer check the list just before they act. On by default: something the owner closed (done, stopped, cleared) never dials, emails or runs afterwards.' },
+      { key: 'STALE_RESUME_HOURS', example: '24', description: 'After a restart, work with no progress for longer than this many hours (a website job, a due call, an email thread) does not pick itself back up: it asks the owner "Resume this?" once. 0 = off (everything resumes as before).' },
+      { key: 'STALE_ASK_WAIT_HOURS', example: '24', description: 'How long a "Resume this?" question waits for the owner\'s resume or stop before the work stops on its own.' },
       { key: 'DISK_WATCH_ENABLED', example: 'true', description: 'false = no disk watch. On by default: every 10 minutes it checks free space, texts once when it drops below DISK_WATCH_LOW_GB (louder below DISK_WATCH_CRITICAL_GB), and clears leftover downloads a failed update left in this folder.' },
       { key: 'DISK_WATCH_LOW_GB', example: '20', description: 'Free space (GB) below which the disk watch gives you a heads-up at the next check-in.' },
       { key: 'DISK_WATCH_CRITICAL_GB', example: '3', description: 'Free space (GB) below which the disk watch texts at once, even in quiet hours.' },

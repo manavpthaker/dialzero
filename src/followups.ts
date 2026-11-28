@@ -24,6 +24,8 @@ import { todayET } from './lib/time-et.js';
 import { onWebTaskDone } from './web-task.js';
 import { preferencesFor } from './lib/preferences.js';
 import { checkDone } from './lib/verify.js';
+import { stillWanted, withTasks, CLOSED_NOTE } from './items/actor-guard.js';
+import { gateResume, newest, registerStalePath, type StaleWork } from './lib/stale-resume.js';
 import type { GroupConfig } from './group-resolver.js';
 
 const TICK_MS = 15 * 60_000;
@@ -212,6 +214,13 @@ async function checkWatch(job: JobRow, d: FollowupDeps): Promise<void> {
   }
 }
 
+/** Just before a check or an email for this job: an item the owner closed stops it, and the job stops with the note. */
+function mayAct(job: JobRow, what: string): boolean {
+  if (stillWanted(withTasks([`job:${job.id}`]), 'followup', `${what} for job #${job.id}`).go) return true;
+  finishJob(job.id, 'stopped', CLOSED_NOTE);
+  return false;
+}
+
 async function checkThread(job: JobRow, d: FollowupDeps): Promise<void> {
   const spec = JSON.parse(job.check_spec ?? '{}') as EmailThreadSpec;
   const now = d.now();
@@ -229,6 +238,7 @@ async function checkThread(job: JobRow, d: FollowupDeps): Promise<void> {
     finishJob(job.id, 'done', summary);
     await d.notify(`✅ ${summary}`, `email-thread:${job.id}`, 'reply');
   } else if (r.status === 'reply' && str(r.reply_body) && spec.replies < MAX_REPLIES) {
+    if (!mayAct(job, `email ${spec.to} a reply`)) return;
     await d.sendEmail({ to: spec.to, subject: /^re:/i.test(spec.subject) ? spec.subject : `Re: ${spec.subject}`, body: str(r.reply_body) });
     save({ replies: spec.replies + 1, last_sent_at: iso(now) }, now + 2 * HOUR, `They replied; answered them: ${summary}`);
     await d.notify(`✉️ ${job.title}: ${spec.to} replied. ${summary} I answered within what you OK'd and I'm watching for their next reply.`, `email-thread:${job.id}`, 'reply');
@@ -239,6 +249,7 @@ async function checkThread(job: JobRow, d: FollowupDeps): Promise<void> {
   } else {
     const quietDays = businessDaysBetween(Date.parse(spec.last_sent_at), now);
     if (quietDays >= 3 && spec.followups === 0 && str(r.followup_body)) {
+      if (!mayAct(job, `email ${spec.to} a follow-up`)) return;
       await d.sendEmail({ to: spec.to, subject: /^re:/i.test(spec.subject) ? spec.subject : `Re: ${spec.subject}`, body: str(r.followup_body) });
       save({ followups: 1, last_sent_at: iso(now) }, now + 4 * HOUR, 'No reply in 3 business days; sent a follow-up.');
       await d.notify(`✉️ ${job.title}: no reply from ${spec.to} in 3 business days, so I sent one follow-up. If they stay quiet I'll ask whether to call.`, `email-thread:${job.id}`, 'reply');
@@ -262,6 +273,9 @@ export async function followupTick(): Promise<number> {
   try {
     for (const job of getDueJobs(iso(d.now()))) {
       if (job.kind !== 'watch' && job.kind !== 'email_thread') continue;
+      if (!mayAct(job, job.kind === 'watch' ? 'a check' : 'a check on the thread')) continue;
+      // An email thread (it emails as the owner) older than a day doesn't pick itself back up after a restart: it asks.
+      if (job.kind === 'email_thread' && gateResume(staleThreadWork(job), d.now()) !== 'go') continue;
       n++;
       try {
         if (job.kind === 'watch') await checkWatch(job, d);
@@ -276,6 +290,19 @@ export async function followupTick(): Promise<number> {
   }
   return n;
 }
+
+/** An email thread as stale-resume sees it: last real progress is its last update or the check it planned. */
+export function staleThreadWork(job: JobRow): StaleWork {
+  return {
+    path: 'email_thread', id: job.id, refs: withTasks([`job:${job.id}`]),
+    lastAt: newest(job.updated_at, job.next_check_at), startedAt: newest(job.created_at),
+    what: job.title.replace(/\s*\(emailed [^)]*\)\.?$/, ''),
+  };
+}
+registerStalePath('email_thread', {
+  restart: (id) => { patchJob(id, { next_check_at: iso(deps.now()) }); setTimeout(() => { void followupTick(); }, 200); },
+  cancel: (id, note) => { finishJob(id, 'stopped', note); },
+});
 
 registerJobKind('email_thread', {
   // Their answer goes into the next check right away.

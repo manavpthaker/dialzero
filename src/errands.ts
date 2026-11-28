@@ -29,6 +29,8 @@ import {
 import { sendInterrupt } from './cos-outbound.js';
 import { updateOwner, fmtWhen, dueForCheckIn } from './lib/job-updates.js';
 import { setErrandLine } from './jobs.js';
+import { stillWanted, withTasks, CLOSED_NOTE } from './items/actor-guard.js';
+import { gateResume, isParked, newest, registerStalePath, type StaleWork } from './lib/stale-resume.js';
 import { createCalendarEventRaw } from './tools/calendar.js';
 import { normalizePhone } from './lib/phone.js';
 import { todayET } from './lib/time-et.js';
@@ -669,6 +671,8 @@ export async function processErrand(id: number): Promise<void> {
       }
       return;
     }
+    // The moment of dialing: an item the owner closed ("stop", "done", "clear") stops the call.
+    if (!stillWanted(withTasks([`errand:${id}`]), 'errand', `call ${target.name} for errand #${id}`).go) { cancelErrand(id, CLOSED_NOTE); return; }
     const brief = callBrief(row, env);
     const actionId = proposeAction({
       kind: 'call', tool_name: 'place_call',
@@ -1012,7 +1016,8 @@ async function tick(): Promise<void> {
     await checkPhoneLink();
     await sweepStuckCalls();
     // Don't dial into a known outage: the call would only reach silence.
-    if (linkUp && !linkAlerted) for (const row of getDueErrands()) await processErrand(row.id);
+    // Nothing older than a day resumes on its own (src/lib/stale-resume.ts): an old due call asks first.
+    if (linkUp && !linkAlerted) for (const row of getDueErrands()) if (gateResume(staleErrandWork(row)) === 'go') await processErrand(row.id);
     await silenceCheck();
   } catch (err) {
     console.error('[errands] tick failed:', err);
@@ -1031,9 +1036,38 @@ async function silenceCheck(): Promise<void> {
   }
 }
 
+/**
+ * An errand as stale-resume sees it. Last real progress: the newest of its last update, its last event and the call
+ * it planned (a call set for today is on schedule, not stale; one due since last week is).
+ */
+export function staleErrandWork(row: ErrandRow): StaleWork {
+  const env = envelopeOf(row);
+  const last = getErrandEvents(row.id, 1)[0]?.at ?? null;
+  const goal = env.goal || row.goal;
+  return {
+    path: 'errand', id: row.id,
+    refs: withTasks([`errand:${row.id}`]),
+    lastAt: newest(row.updated_at, last, row.next_check_at),
+    startedAt: newest(row.created_at),
+    what: goal.charAt(0).toUpperCase() + goal.slice(1),
+  };
+}
+
+registerStalePath('errand', {
+  restart: (id) => {
+    const row = getErrand(id);
+    if (!row || row.status !== 'active') return;
+    updateErrand(id, { next_check_at: sqlTime(new Date()) });
+    addErrandEvent(id, 'note', 'The owner said resume after a restart: calling again.');
+    later(500, () => { void processErrand(id); });
+  },
+  cancel: (id, note) => { cancelErrand(id, note); },
+});
+
 /** One line for "what's going on": what the calls ran into so far and when the next one is. */
 export function errandStatusLine(row: ErrandRow): string {
   if (row.call_state) return 'on a call right now.';
+  if (isParked('errand', row.id)) return 'stopped after a restart. It waits for the owner to say resume or stop.';
   const so = row.calls_made ? `${whatHappened(row.id)} ` : '';
   return `${so}${nextCallLine(row).replace(/ Don't tell.*$/, '')}`;
 }
@@ -1111,12 +1145,13 @@ export function extendErrand(id: number, extraCalls: number, restartTargets: boo
   return `Errand #${id}: up to ${env.max_calls} calls now.`;
 }
 
-export function cancelErrand(id: number): string {
+/** Cancel it. `note`: why, when it isn't the owner's own cancel (the actor guard, a stale-resume stop). */
+export function cancelErrand(id: number, note?: string): string {
   const row = getErrand(id);
   if (!row) return `Errand #${id} not found.`;
   if (!['active', 'waiting'].includes(row.status)) return `Errand #${id} is already ${row.status}.`;
-  updateErrand(id, { status: 'cancelled', next_check_at: null, finished_at: sqlTime(new Date()) });
-  addErrandEvent(id, 'cancelled', 'Owner cancelled.');
+  updateErrand(id, { status: 'cancelled', next_check_at: null, finished_at: sqlTime(new Date()), ...(note ? { outcome: note } : {}) });
+  addErrandEvent(id, 'cancelled', note ?? 'Owner cancelled.');
   return row.call_state ? `Errand #${id} cancelled (a call in progress will finish, but nothing further happens).` : `Errand #${id} cancelled.`;
 }
 

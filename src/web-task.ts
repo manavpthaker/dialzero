@@ -33,6 +33,9 @@ import { getJob, getJobByRef, getJournal, patchJob, markActionStopped, type JobR
 import { preferencesFor } from './lib/preferences.js';
 import { checkDone } from './lib/verify.js';
 import { siteRulePrompt } from './lib/site-rules.js';
+import { stillWanted, withTasks, CLOSED_NOTE } from './items/actor-guard.js';
+import { gateResume, newest, registerStalePath, type StaleWork } from './lib/stale-resume.js';
+import rawDb from './db.js';
 
 export interface WebTaskPayload {
   task: string;            // "cancel my PLAUD subscription, after exporting all recordings as audio"
@@ -298,6 +301,8 @@ export function sameWall(progress: string[]): boolean {
  */
 export async function runWebTask(actionId: number, p: WebTaskPayload): Promise<WebTaskResult> {
   if (running.has(actionId)) return { status: 'in_progress', summary: 'already running' };
+  // A closed item stops it before the browser opens (a restart's resume included).
+  if (!stillWantedRun(actionId, p)) return { status: 'failed', summary: CLOSED_NOTE };
   running.add(actionId);
   const d = bookingDeps();
   const ref = `action:${actionId}`;
@@ -311,6 +316,7 @@ export async function runWebTask(actionId: number, p: WebTaskPayload): Promise<W
   try {
     while (st.runs < MAX_RUNS()) {
       if (getAction(actionId)?.status === 'cancelled') return { status: 'failed', summary: 'cancelled' };
+      if (st.runs > 0 && !stillWantedRun(actionId, p)) return { status: 'failed', summary: CLOSED_NOTE };
       // No Chrome: wait for it (chrome-health reopens it and alerts) without
       // spending one of the job's runs, up to about an hour.
       let waited = 0;
@@ -575,18 +581,64 @@ export async function runWebTask(actionId: number, p: WebTaskPayload): Promise<W
   return result;
 }
 
-/** Picks back up any web task the process dropped (a restart mid-job). */
+/** The actor guard for one run: a closed item stops it, and its action and job close with the note. */
+function stillWantedRun(actionId: number, p: WebTaskPayload): boolean {
+  const a = getAction(actionId);
+  if (stillWanted(withTasks([`action:${actionId}`]), 'web-task', `${(a?.summary ?? p.task ?? '').slice(0, 80)} (action #${actionId})`).go) return true;
+  stopWebTask(actionId, CLOSED_NOTE);
+  return false;
+}
+/** Stop a web task with a note: its action, its job and its saved progress. */
+function stopWebTask(actionId: number, note: string): void {
+  markActionStopped(actionId, note);
+  const job = getJobByRef(`action:${actionId}`);
+  if (job && ['working', 'waiting_on_you', 'watching'].includes(job.status)) finishJob(job.id, 'stopped', note);
+  deleteMemory(STATE_GROUP, `task_${actionId}`);
+}
+
+/** Picks back up any web task the process dropped (a restart mid-job), through the stale-resume rule. */
 export function resumeWebTasks(now = Date.now()): number {
   let resumed = 0;
   for (const a of getExecutingActions('web_task')) {
     if (running.has(a.id)) continue;
     if (getJobByRef(`action:${a.id}`)?.status === 'waiting_on_you') continue;
     if (loadState(a.id).nextAt > now) continue;
-    void runWebTask(a.id, JSON.parse(a.payload_json) as WebTaskPayload);
+    // Nothing older than a day resumes on its own: it goes through the actor guard, then an ask.
+    if (gateResume(staleWebWork(a), now) !== 'go') continue;
+    void resumeRun(a.id, JSON.parse(a.payload_json) as WebTaskPayload);
     resumed++;
   }
   return resumed;
 }
+let resumeRun: (id: number, p: WebTaskPayload) => Promise<unknown> = (id, p) => runWebTask(id, p);
+/** Tests swap what a resume starts (null: the real runWebTask). */
+export function setWebTaskResumeRunner(fn: typeof resumeRun | null): void { resumeRun = fn ?? ((id, p) => runWebTask(id, p)); }
+
+/** A web task as stale-resume sees it: last real progress is the newest of confirmed/executed, a run, a journal line. */
+export function staleWebWork(a: Pick<Action, 'id' | 'summary' | 'payload_json' | 'proposed_at' | 'confirmed_at' | 'executed_at'>): StaleWork {
+  let p: Partial<WebTaskPayload> = {};
+  try { p = JSON.parse(a.payload_json) as WebTaskPayload; } catch { /* the summary */ }
+  const state = rawDb.prepare('SELECT updated_at FROM memory WHERE group_id = ? AND key = ?').get(STATE_GROUP, `task_${a.id}`) as { updated_at: string } | undefined;
+  const job = getJobByRef(`action:${a.id}`);
+  const lastLine = job ? getJournal(job.id, 1)[0]?.at ?? null : null;
+  return {
+    path: 'web_task', id: a.id,
+    refs: withTasks([`action:${a.id}`]),
+    lastAt: newest(a.confirmed_at ?? a.proposed_at, a.executed_at, state?.updated_at, lastLine),
+    startedAt: newest(a.confirmed_at ?? a.proposed_at),
+    what: job?.title ?? shortJobTitle(a.summary || String(p.task ?? '')),
+  };
+}
+
+registerStalePath('web_task', {
+  restart: (id) => {
+    const a = getAction(id);
+    if (!a || a.status !== 'executing') return;
+    const st = loadState(id); st.nextAt = 0; saveState(id, st);
+    void resumeRun(id, JSON.parse(a.payload_json) as WebTaskPayload);
+  },
+  cancel: (id, note) => stopWebTask(id, note),
+});
 
 // ── Tracker hooks, the running job, and the page's host ────────────────────
 

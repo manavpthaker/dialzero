@@ -17,6 +17,7 @@ import {
 } from './db.js';
 import { getTimezone } from './config.js';
 import type { RowWho } from './items/follow-hook.js';
+import { stillWanted, withTasks, CLOSED_NOTE } from './items/actor-guard.js';
 import { nativeOpenItems, openErrandRows, openJobRows } from './items/open-work.js';
 import type { ItemRow } from './items/store.js';
 
@@ -43,10 +44,26 @@ interface KindHooks {
 const hooks: Record<string, KindHooks> = {};
 export function registerJobKind(kind: string, h: KindHooks): void { hooks[kind] = { ...hooks[kind], ...h }; }
 /** Pick a job back up through its kind (an undo of a stop). */
-export function resumeJobKind(id: number): void {
+export function resumeJobKind(id: number): void { resumeSoon(id, 'resume'); }
+/**
+ * Pick a job back up through its kind, shortly. Just before it does, the actor guard asks whether its item is still
+ * wanted: a closed one stops the job instead, with the note. False when its kind has no resume.
+ */
+function resumeSoon(id: number, what: string): boolean {
   const j = getJob(id);
   const resume = j ? hooks[j.kind]?.resume : undefined;
-  if (j && resume) setTimeout(() => resume(getJob(id)!), 200);
+  if (!j || !resume) return false;
+  setTimeout(() => {
+    const now = getJob(id);
+    if (!now) return;
+    // (A row that already finished in the meantime is its kind's to handle, as before.)
+    if (['working', 'waiting_on_you', 'watching'].includes(now.status) && !stillWanted(withTasks([`job:${id}`]), 'job', `${what}: ${now.title}`).go) {
+      finishJob(id, 'stopped', CLOSED_NOTE);
+      return;
+    }
+    resume(now);
+  }, 200);
+  return true;
 }
 /** Stop a job through its engine (a running website job is aborted), then close its row. Returns the engine's line. */
 export async function stopJobById(id: number, why: string): Promise<string | null> {
@@ -336,8 +353,7 @@ export async function answerItem(whichText: string, answer: string): Promise<str
     const what = job.waiting_for === 'code' ? 'code' : 'sign-in link';
     patchJob(id, { answer: `The owner didn't get the ${what}. Click "resend" (or pick getting it by text or another method) and wait for the new one; if there's no way to resend, return needs_owner info and say what the page offers.`, answered_at: new Date().toISOString(), status: 'working', waiting_for: 'info' });
     journal(id, 'answer', stored);
-    const resume = hooks[job.kind]?.resume;
-    if (resume) setTimeout(() => resume(getJob(id)!), 200);
+    resumeSoon(id, 'answer');
     return `They didn't get the ${what}; the job is asking the site to resend it. Tell them in one line.`;
   }
   if (job.waiting_for === 'code') {
@@ -353,8 +369,7 @@ export async function answerItem(whichText: string, answer: string): Promise<str
   patchJob(id, { answer: stored, answered_at: new Date().toISOString(), status: 'working' });
   // Codes and sign-in links are never written down.
   journal(id, 'answer', job.waiting_for === 'code' || job.waiting_for === 'link' ? `(${job.waiting_for} received)` : stored);
-  const resume = hooks[job.kind]?.resume;
-  if (resume) setTimeout(() => resume(getJob(id)!), 200);
+  const resume = resumeSoon(id, 'answer');
   // It starts again now: that's the proof "Back on it" needs (lib/heartbeat.ts); the run keeps the beat from here.
   if (resume) beat(`job:${id}`, job.ref);
   return job.waiting_for === 'code'
@@ -541,8 +556,7 @@ export function resumeJobById(id: number, answer: string): boolean {
   const job = getJob(id);
   if (!job || !['waiting_on_you', 'working'].includes(job.status)) return false;
   patchJob(id, { answer, answered_at: new Date().toISOString(), status: 'working' });
-  const resume = hooks[job.kind]?.resume;
-  if (resume) setTimeout(() => resume(getJob(id)!), 200);
+  resumeSoon(id, 'take-over done');
   return true;
 }
 

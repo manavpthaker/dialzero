@@ -116,6 +116,8 @@
     "stalls": "tsx scripts/stalls.ts",
     "test:text-loops": "tsx scripts/test-text-loops.ts",
     "test:items": "tsx scripts/test-items.ts",
+    "test:actor-guard": "tsx scripts/test-actor-guard.ts",
+    "test:stale-resume": "tsx scripts/test-stale-resume.ts",
     "items:mirror": "tsx scripts/items-mirror.ts",
     "test:capability-health": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-capability-health.ts",
     "test:reboot-watch": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-reboot-watch.ts",
