@@ -2,10 +2,12 @@
 //   linkEpisode     an entry's sender and participants (the raw phone, email or handle it carries) to people, written
 //                   into episode_people; the raw handles are kept in episode_handles so a later identifier heals them
 //   relinkValue     a phone or email just saved on a person: the past entries that used it get that person
+//   originPerson    the one real person an item's source entry or thread is with (never the owner, never a business)
 // Never the owner: their own contact row(s) and every identifier on them, plus the handles in their env, never match.
 // Nothing here calls a model or throws into a caller (the record's write hook wraps every call).
 import db from '../db.js';
 import { canonicalPerson, ensureIdentity, normalizeEmail, normalizeName, normalizePhone, notAPerson, ownerId, resolveIdentifier } from './identity.js';
+import { isBusinessPerson } from './business.js';
 import { ownerHandles, isOwnerSubject } from '../lib/memory-rules.js';
 import { ownAddresses } from '../lib/owner-identity.js';
 
@@ -230,4 +232,79 @@ export function relinkValue(valueNorm: string, personId: number): number {
     for (const r of db.prepare("SELECT episode_id, role FROM episode_handles WHERE value_norm = ? AND type IN ('phone', 'email', 'handle')").all(valueNorm) as Array<{ episode_id: string; role: string }>) n += ins.run(r.episode_id, p, r.role).changes;
     return n;
   } catch (err) { console.warn('[people-link] relink', err instanceof Error ? err.message : err); return 0; }
+}
+
+// ---------- items: the person an item is with ----------
+
+const MASS_MAIL = /no-?reply|notifications?@|alerts?@|billing@|receipts?@|orders?@|info@|support@|news@|updates?@|service@|mailer|marketing|hello@/i;
+const PLURAL: Record<string, string> = { task: 'tasks', job: 'jobs', action: 'actions', errand: 'errands' };
+const pluralRef = (ref: string) => { const [pre, ...rest] = ref.split(':'); return PLURAL[pre] ? `${PLURAL[pre]}:${rest.join(':')}` : ref; };
+/** People on a set of entries: not the owner, a person (not a business or org), canonical. */
+function realPeople(rows: Array<{ person_id: number }>): Set<number> {
+  const me = ownerPeople().ids;
+  const out = new Set<number>();
+  for (const r of rows) {
+    const p = canonicalPerson(r.person_id);
+    if (me.has(p) || notAPerson(p) || isBusinessPerson(p)) continue;
+    out.add(p);
+  }
+  return out;
+}
+export type Who = { person: number; via: string } | { ambiguous: number[]; via: string } | null;
+/**
+ * The person an item is with, from its origin: (a) the people on its source entry, else (b) the people on the other
+ * entries in its thread (a task's text loop or sender, a job's journal, an errand's calls). Exactly one real person,
+ * or nothing. The owner's own chat with the assistant (main:*) is never a person's thread.
+ */
+export function originPerson(refs: string[]): Who {
+  ensureLinks();
+  if (!hasTable('episodes')) return null;
+  const epPeople = db.prepare('SELECT p.person_id FROM episodes e JOIN episode_people p ON p.episode_id = e.id WHERE e.source_ref = ? AND e.deleted_at IS NULL');
+  const epThread = db.prepare('SELECT thread_ref FROM episodes WHERE source_ref = ? AND deleted_at IS NULL LIMIT 1');
+  const a = new Set<number>();
+  const threads = new Set<string>();
+  for (const ref of refs) {
+    for (const r of new Set([ref, pluralRef(ref)])) {
+      for (const p of realPeople(epPeople.all(r) as Array<{ person_id: number }>)) a.add(p);
+      const e = epThread.get(r) as { thread_ref: string | null } | undefined;
+      if (e?.thread_ref) threads.add(e.thread_ref);
+    }
+  }
+  if (a.size === 1) return { person: [...a][0], via: 'source episode' };
+  if (a.size > 1) return { ambiguous: [...a], via: 'source episode' };
+  const b = new Set<number>();
+  const add = (ps: Iterable<number>) => { for (const p of ps) b.add(p); };
+  const byHandle = (type: 'phone' | 'email', raw: string) => { const n = normHandle({ type, raw }); const p = n ? personForHandle(n) : null; if (p != null && !isBusinessPerson(p)) b.add(p); };
+  for (const ref of refs) {
+    const [pre, n] = ref.split(':');
+    if (!/^\d+$/.test(n ?? '')) continue;
+    if (pre === 'task' && hasTable('tasks')) {
+      const t = db.prepare('SELECT source, source_ref FROM tasks WHERE id = ?').get(Number(n)) as { source: string | null; source_ref: string | null } | undefined;
+      if (t && t.source !== 'omi') {
+        for (const h of textPhone(t.source_ref, '')) byHandle('phone', h.raw);
+        const mail = /[\w.+-]+@[\w-]+\.[\w.]+/.exec(t.source_ref ?? '')?.[0];
+        if (mail && !MASS_MAIL.test(mail)) byHandle('email', mail);
+        const j = /^job:(\d+)$/.exec(t.source_ref ?? '');
+        if (j) threads.add(`jobs:${j[1]}`);
+      }
+    }
+    if (pre === 'job') threads.add(`jobs:${n}`);
+    if (pre === 'errand') {
+      if (hasTable('call_log')) for (const c of db.prepare('SELECT id FROM call_log WHERE errand_id = ?').all(Number(n)) as Array<{ id: number }>) add(realPeople(epPeople.all(`call_log:${c.id}`) as Array<{ person_id: number }>));
+      const act = hasTable('errands') ? (db.prepare('SELECT action_id FROM errands WHERE id = ?').get(Number(n)) as { action_id: number | null } | undefined)?.action_id : null;
+      if (act) threads.add(`actions:${act}`);
+    }
+  }
+  const inThread = db.prepare('SELECT DISTINCT p.person_id FROM episodes e JOIN episode_people p ON p.episode_id = e.id WHERE e.thread_ref = ? AND e.deleted_at IS NULL LIMIT 50');
+  for (const th of threads) if (!th.startsWith('main:')) add(realPeople(inThread.all(th) as Array<{ person_id: number }>));
+  if (b.size === 1) return { person: [...b][0], via: 'thread' };
+  if (b.size > 1) return { ambiguous: [...b], via: 'thread' };
+  return null;
+}
+/** The at-create hook (src/items/apply.ts setOriginCounterparty): 'people:<id>' when the origin names exactly one real person. Never throws. */
+export function originCounterparty(origin: string): { entity: string; via: string } | null {
+  try {
+    const w = originPerson([origin]);
+    return w && 'person' in w ? { entity: `people:${w.person}`, via: w.via } : null;
+  } catch (err) { console.warn('[people-link] origin', origin, err instanceof Error ? err.message : err); return null; }
 }

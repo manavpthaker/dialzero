@@ -12,6 +12,7 @@ import {
   getPersonHandles, peopleSearch, type Action, type Person,
 } from '../db.js';
 import { sendMessage } from '../channels/imessage.js';
+import { peopleAtSend } from '../people/at-send.js';
 
 type Prepared = { payload: Record<string, unknown>; summary: string } | { error: string };
 type ExecutorResult = { outcome: string; outcome_url?: string; actual_cost_cents: number };
@@ -85,9 +86,11 @@ export function prepareSendIMessage(p: Record<string, unknown>): Prepared {
     person = handle.includes('@') ? findPersonByEmail(handle) : findPersonByPhone(handle);
   }
 
-  const who = person ? `${person.name} (${handle})` : handle;
+  // Someone not in people yet: the name the proposal gives is kept, so they're saved as a person once it's sent.
+  const newName = person ? null : str(p.name) || str(p.person) || null;
+  const who = person ? `${person.name} (${handle})` : newName ? `${newName} (${handle})` : handle;
   return {
-    payload: { to: handle, text, person_id: person?.id ?? null, name: person?.name ?? null },
+    payload: { to: handle, text, person_id: person?.id ?? null, name: person?.name ?? newName },
     // The owner approves the exact text that goes: line breaks and all, never cut short.
     summary: `Text ${who}: "${text}"`,
   };
@@ -118,9 +121,10 @@ export function prepareSendEmail(p: Record<string, unknown>): Prepared {
 
   const inReplyTo = str(p.in_reply_to);
   const ccPart = cc.length ? ` cc ${cc.join(', ')}` : '';
-  const toPart = person ? `${person.name} <${to[0]}>` : to.join(', ');
+  const newName = person ? null : str(p.name) || str(p.person) || null;
+  const toPart = person ? `${person.name} <${to[0]}>` : newName && to.length === 1 ? `${newName} <${to[0]}>` : to.join(', ');
   return {
-    payload: { to, cc, subject, body, in_reply_to: inReplyTo || null, person_id: person?.id ?? null },
+    payload: { to, cc, subject, body, in_reply_to: inReplyTo || null, person_id: person?.id ?? null, name: person?.name ?? newName },
     summary: `Email ${toPart}${ccPart}, subject "${subject}": "${preview(body)}"`,
   };
 }
@@ -141,6 +145,7 @@ export async function runSendIMessage(action: Action): Promise<ExecutorResult> {
   if (!to || !toIMessageHandle(to) || !text) throw new Error('payload missing a valid "to" or "text"');
   await sendMessage(to, text);
   logSent(p.person_id, 'imessage', text, `action:${action.id}`);
+  peopleAtSend(action);
   return { outcome: `Texted ${str(p.name) || to}`, actual_cost_cents: 0 };
 }
 
@@ -180,6 +185,7 @@ export async function runSendEmail(action: Action): Promise<ExecutorResult> {
       requestBody: { raw: buildRawEmail({ to, cc, subject, body, in_reply_to: str(p.in_reply_to) || null }) },
     });
     logSent(p.person_id, 'email', body, `gmail:${res.data.id}`);
+    peopleAtSend(action);
     return { outcome: `Emailed ${to.join(', ')} ("${subject}")`, actual_cost_cents: 0 };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

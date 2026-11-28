@@ -115,6 +115,23 @@ export function businessReason(personId: number): string | null {
   return null;
 }
 
+/** The name alone reads as a business (a legal word, a known brand, a web address, a business word): for someone not
+ *  saved yet, with no contact row to read. A person's own name first ("Pat Lee - Example HVAC") is a person. */
+export function businessNameReason(rawName: string): string | null {
+  const raw = rawName.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+  const n = normalizeName(raw);
+  if (!n) return null;
+  const personFirst = /^[A-Z][a-z'’-]+(?: [A-Z][a-z'’-]+)? (?:-|–|,|\|) /.test(raw);
+  const legal = n.match(LEGAL);
+  if (legal && !personFirst) return `name word "${legal[1]}"`;
+  if (TITLED.test(n)) return null;
+  for (const b of BRANDS) if (n === b ? !NAME_BRANDS.has(b) : (!NAME_BRANDS.has(b) && n.startsWith(`${b} `))) return `brand "${b}"`;
+  if (/\.(com|net|org|io|ai|co|app)\b/i.test(raw) || /^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(raw)) return 'a web address or slug for a name';
+  const word = n.match(ORG);
+  if (word && !personFirst && !(n.split(' ').length === 2 && n.split(' ')[1] === word[1])) return `name word "${word[1]}"`;
+  return null;
+}
+
 const cache = new Map<number, boolean>();
 export function resetBusinessCache(): void { cache.clear(); }
 /** A business, an org or a project: never a person node, never someone the owner talks to. Never throws (false on error). */

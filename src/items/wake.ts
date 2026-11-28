@@ -86,6 +86,8 @@ export function startItems(): void {
     void import('./close.js').then((c) => { const a = c.agreementPass(); if (a.closedItems || a.closedRows) console.log(`[items] agreement: ${a.closedItems} items followed their rows, ${a.closedRows} rows followed their items`); }).catch((err) => console.error('[items] agreement:', err));
     for (const s of steps) { try { void Promise.resolve(s.run(Date.now())).catch((err) => console.error(`[items] ${s.name}:`, err)); } catch (err) { console.error(`[items] ${s.name}:`, err); } }
   };
+  // A new item names its one real person from its origin (src/people/item-links.ts registers the hook).
+  void import('../people/item-links.js').catch((err) => console.error('[items] people links:', err instanceof Error ? err.message : err));
   void mirror();
   mirrorTimer = setInterval(() => { void mirror(); }, 60_000);
   mirrorTimer.unref?.();

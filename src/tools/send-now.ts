@@ -92,6 +92,7 @@ Use propose_action with send_imessage / send_email instead when the message is Y
           person: { type: 'string', description: 'Recipient name as it appears in people.' },
           person_id: { type: 'number', description: 'Recipient person id (use after an ambiguity question).' },
           to: { type: 'string', description: 'Phone number or email (imessage), or comma-separated email addresses (email).' },
+          name: { type: 'string', description: 'With "to": the recipient\'s name when they are not in people yet (they are saved as a person once it is sent).' },
           text: { type: 'string', description: 'imessage: the exact text to send.' },
           subject: { type: 'string', description: 'email: subject line.' },
           body: { type: 'string', description: 'email: plain-text body.' },

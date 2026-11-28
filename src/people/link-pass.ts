@@ -5,12 +5,19 @@
 //   businesses  mark contact rows that are businesses (src/people/business.ts); script only, never nightly
 //   episodes    record entries' exact handles to people (src/people/link.ts), plus stale episode_people rows repaired
 //               (a merged-away person moves to the one it lives in now; a row that's not a person goes)
+//   items       the person an item is with: its source entry, its thread, a contact detail it carries, or a full name
+//               naming one person (src/people/item-links.ts); bare ids, the owner, businesses and merged-away people
+//               repaired; items made or moved in the last 3 days linked to their origin and thread entries (item_episodes)
 //   companies   companies from mail domains (src/companies.ts), only with COMPANIES_ENABLED=true
 // Every step is idempotent: a second run changes nothing.
 import db, { getMemory, setMemory } from '../db.js';
 import { businessCandidates, markBusinesses, markedBusinessCount, resetBusinessCache, type BusinessHit } from './business.js';
-import { canonicalPerson, ensureIdentity, notAPerson, seedIdentity } from './identity.js';
-import { ensureLinks, linkEpisode, newLinkCache, ownerPeople, resetOwnerCache } from './link.js';
+import { canonicalPerson, ensureIdentity, notAPerson, personName, seedIdentity } from './identity.js';
+import { ensureLinks, isOwnerPerson, linkEpisode, newLinkCache, originPerson, ownerPeople, resetOwnerCache } from './link.js';
+import { applyCommand } from '../items/apply.js';
+import { counterpartyPersonId, ensureItems } from '../items/store.js';
+import { isBusinessPerson } from './business.js';
+import { matchNames, nameMatchOf, resetNameIndex, stepItemEpisodes, stepItemPeople } from './item-links.js';
 import { scheduleCron } from '../lib/cron.js';
 import { parseBoolEnv, parseStrEnv } from '../lib/env.js';
 
@@ -88,6 +95,86 @@ export function stepEpisodes(o: { apply: boolean; sinceRowid?: number }) {
   return { before, after: o.apply ? episodeCounts() : before, read: eps.length, last_rowid: last, gained, newly_linked: newly, new_rows: rows, repaired: repair, unmatched_handles: unmatched.size };
 }
 
+
+// ---------- items ----------
+
+const SOURCE = 'people-link';
+function itemCounts() {
+  if (!hasTable('items')) return { items: 0, with_person: 0, bare_id: 0, owner: 0, business: 0, merged_away: 0 };
+  const rows = db.prepare('SELECT counterparty_entity_id AS c FROM items WHERE counterparty_entity_id IS NOT NULL').all() as Array<{ c: string }>;
+  let bare = 0, me = 0, biz = 0, merged = 0, person = 0;
+  for (const r of rows) {
+    const id = counterpartyPersonId(r.c);
+    if (id == null) continue;
+    person++;
+    if (/^\d+$/.test(r.c)) bare++;
+    if (isOwnerPerson(id)) me++;
+    else if (isBusinessPerson(id)) biz++;
+    if (canonicalPerson(id) !== id) merged++;
+  }
+  return { items: n('SELECT COUNT(*) AS n FROM items'), with_person: person, bare_id: bare, owner: me, business: biz, merged_away: merged };
+}
+/** What a person link should be after repair: the canonical 'people:<id>', or null for the owner or a business. undefined: leave it. */
+function repaired(cp: string): string | null | undefined {
+  const id = counterpartyPersonId(cp);
+  if (id == null) return undefined;
+  const c = canonicalPerson(id);
+  if (isOwnerPerson(c) || notAPerson(c) || isBusinessPerson(c)) return null;
+  const want = `people:${c}`;
+  return want === cp ? undefined : want;
+}
+/** The person every item is with: filled from its origin (source entry, thread) or a full name; repaired when stale. */
+export function stepItems(o: { apply: boolean; names?: boolean }) {
+  ensureItems(); ensureLinks();
+  resetNameIndex();
+  const before = itemCounts();
+  const filled = { source_episode: 0, thread: 0, name: 0 };
+  const fixed = { bare_id: 0, merged_away: 0, cleared: 0 };
+  let ambiguous = 0, none = 0;
+  const samples: Array<{ item: string; title: string; person: string; via: string }> = [];
+  if (!hasTable('items')) return { before, after: before, filled, repaired: fixed, ambiguous, no_person: none, samples };
+  const items = db.prepare('SELECT id, title, state, counterparty_entity_id AS cp FROM items ORDER BY created_at').all() as Array<{ id: string; title: string; state: string; cp: string | null }>;
+  const ev = db.prepare('SELECT ref, role FROM item_evidence WHERE item_id = ? ORDER BY added_at');
+  db.transaction(() => {
+    for (const it of items) {
+      if (it.cp) {
+        const want = repaired(it.cp);
+        if (want === undefined) continue;
+        const kind = want === null ? 'cleared' : /^\d+$/.test(it.cp) ? 'bare_id' : 'merged_away';
+        const ok = o.apply
+          ? applyCommand({ type: 'set_counterparty', item: it.id, entity: want, repair: true, by: 'rule', reason: want === null ? 'not a person it is with (the owner or a business)' : 'repaired link', source: SOURCE, sourceKey: `repair:${it.id}:${it.cp}->${want ?? 'none'}` }).changed
+          : true;
+        if (ok) fixed[kind]++;
+        continue;
+      }
+      const evs = ev.all(it.id) as Array<{ ref: string; role: string }>;
+      const refs = evs.filter((r) => r.role === 'origin').map((r) => r.ref);
+      const use = refs.length ? refs : evs.map((r) => r.ref);
+      let pick: { person: number; via: 'source_episode' | 'thread' | 'name' } | null = null;
+      const w = originPerson(use);
+      if (w && 'person' in w) pick = { person: w.person, via: w.via === 'thread' ? 'thread' : 'source_episode' };
+      else if (w) { ambiguous++; continue; }
+      else if (o.names !== false) {
+        const task = use.find((r) => /^task:\d+$/.test(r));
+        const m = task ? nameMatchOf(task) : matchNames(it.title);
+        if (m && 'person' in m) {
+          const p = canonicalPerson(m.person);
+          if (!isOwnerPerson(p) && !notAPerson(p) && !isBusinessPerson(p)) pick = { person: p, via: 'name' };
+        } else if (m) { ambiguous++; continue; }
+      }
+      if (!pick) { none++; continue; }
+      const entity = `people:${pick.person}`;
+      const ok = o.apply
+        ? applyCommand({ type: 'set_counterparty', item: it.id, entity, by: 'rule', reason: pick.via === 'name' ? 'name-match' : pick.via.replace('_', ' '), source: SOURCE, sourceKey: `person:${it.id}:${pick.person}` }).changed
+        : true;
+      if (ok) { filled[pick.via]++; if (samples.length < 10) samples.push({ item: it.id, title: it.title, person: personName(pick.person), via: pick.via }); }
+    }
+  })();
+  return { before, after: o.apply ? itemCounts() : before, filled, repaired: fixed, ambiguous, no_person: none, samples };
+}
+/** The nightly item-to-entries sync reads items made or moved in this many days. */
+export const NIGHTLY_ITEM_DAYS = 3;
+
 // ---------- the nightly pass ----------
 
 const CURSOR = ['people-link', 'episode_rowid'] as const;
@@ -98,12 +185,20 @@ export async function runNightly(): Promise<Record<string, unknown>> {
   const since = Number(getMemory(...CURSOR) ?? 0) || 0;
   const episodes = stepEpisodes({ apply: true, sinceRowid: since });
   if (episodes.last_rowid > since) setMemory(...CURSOR, String(episodes.last_rowid));
+  // Who each item is with (a fill and a repair), then new and moving items to the conversations they came from.
+  let items: Record<string, unknown> = { off: true };
+  if (hasTable('items')) {
+    const i = stepItems({ apply: true });
+    const contact = stepItemPeople({ apply: true });
+    const eps = stepItemEpisodes({ apply: true, recentDays: NIGHTLY_ITEM_DAYS });
+    items = { filled: i.filled, repaired: i.repaired, ambiguous: i.ambiguous, contact: contact.filled, item_episodes: { items: eps.items_read, added: eps.added, removed: eps.removed, changed: eps.changed } };
+  }
   let companies: Record<string, number> | { off: true } = { off: true };
   try {
     const c = await import('../companies.js');
     if (c.companiesOn()) companies = await c.companiesTick();
   } catch (err) { console.warn('[people-link] companies failed:', err instanceof Error ? err.message : err); }
-  return { identity, episodes: { read: episodes.read, linked: episodes.new_rows, repaired: episodes.repaired }, companies };
+  return { identity, episodes: { read: episodes.read, linked: episodes.new_rows, repaired: episodes.repaired }, items, companies };
 }
 export const peopleLinkingOn = (): boolean => parseBoolEnv('PEOPLE_LINKING_ENABLED', true);
 /** At PEOPLE_LINKING_CRON (03:40 by default, after the things index and the pages). */
