@@ -33,9 +33,23 @@ function ensure(): void {
   ready = true;
 }
 
+// Back after being red: the email watcher's missed window gets a wide look-back, and the record fills (src/catch-up.ts).
+const OUTAGE_KIND: Partial<Record<Check, 'mail' | 'credits'>> = { email_in: 'mail', openai: 'credits', anthropic: 'credits' };
+
 export function record(check: Check, ok: boolean, detail = ''): void {
   ensure();
+  let redSince: string | null = null;
+  if (OUTAGE_KIND[check] && ok) {
+    const prev = db.prepare('SELECT ok FROM capability_health WHERE "check" = ? ORDER BY id DESC LIMIT 1').get(check) as { ok: number } | undefined;
+    if (prev && !prev.ok) redSince = (db.prepare('SELECT MIN(at) AS at FROM capability_health WHERE "check" = ? AND ok = 0 AND id > COALESCE((SELECT MAX(id) FROM capability_health WHERE "check" = ? AND ok = 1), 0)').get(check, check) as { at: string | null }).at;
+  }
   db.prepare('INSERT INTO capability_health ("check", ok, detail) VALUES (?, ?, ?)').run(check, ok ? 1 : 0, detail.replace(/\s+/g, ' ').slice(0, 300));
+  if (redSince) {
+    // The email watcher was quiet a while before its check turned red ("hasn't checked in for over two hours").
+    const since = Date.parse(`${redSince.replace(' ', 'T')}Z`) - (check === 'email_in' ? 2 * 3_600_000 : 0);
+    const kind = OUTAGE_KIND[check]!;
+    void import('./catch-up.js').then((c) => c.noteOutageOver(kind, since)).catch(() => {});
+  }
 }
 
 /** The newest result of each check. */

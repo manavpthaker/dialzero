@@ -16,6 +16,7 @@ import { FAMILY_TURN_MANIFEST_TOOL } from './family-turn-manifest.js';
 import { getRecentCheckinMeta, getRecentCheckin } from './checkins.js';
 import { getRecentDetails } from './cos-outbound.js';
 import { healthBlock } from './capability-health.js';
+import { dateMath } from './memory/date-math.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
@@ -690,6 +691,9 @@ export function loadSystemBlocks(
   dynamicParts.push(`Group: ${group.name}`);
   dynamicParts.push(`Sender: ${user.name} (${user.role})`);
   dynamicParts.push(getDateReference());
+  // Date math is code: "what day is 12/6?", "next Friday" get the computed answer (src/memory/date-math.ts).
+  const dates = userMessage ? dateMath(userMessage) : [];
+  if (dates.length) dynamicParts.push(`Date math (computed, use these): ${dates.join(' ')}`);
   dynamicParts.push(`Context: ${getSituationContext()}`);
   // Owner-only: never render the owner's whereabouts into a shared or warm-tone session.
   const whereabouts = !isSharedAudience && user.tone === 'direct' ? getWhereabouts() : '';

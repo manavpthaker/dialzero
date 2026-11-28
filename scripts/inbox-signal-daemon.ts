@@ -24,6 +24,7 @@ import { OPENAI_MODEL, OPENAI_ROUTER_MODEL, llmConfigured } from '../src/lib/ope
 import { extractFirstJson, extractionComplete, makeLogger, haikuPrefilter, runDaemon } from '../src/lib/daemon.js';
 import { automationsOff, automationAllowed } from '../src/lib/automations-off.js';
 import { isOwnedOn, moduleFor } from '../src/modules.js';
+import { catchUpDone, lookbackFor } from '../src/catch-up.js';
 
 // Tier 2 — proactive inbox-signal extraction daemon.
 //
@@ -93,7 +94,9 @@ async function enumerateNewEmails(): Promise<EmailRow[]> {
   }
   let all: EmailRow[];
   try {
-    all = (await source.listRecent({ newerThan: WINDOW, limit: BATCH }))
+    // After an outage the look-back reads the whole missed window (src/catch-up.ts).
+    const wide = lookbackFor();
+    all = (await source.listRecent({ newerThan: wide.days ? `${wide.days}d` : WINDOW, limit: Math.max(BATCH, wide.max ?? 0) }))
       .map((m) => ({ message_id: m.id, preview: previewOf(m) }));
   } catch (err) {
     log(`enumerate: ${err instanceof Error ? err.message.split('\n')[0] : err}`);
@@ -394,6 +397,7 @@ async function tick(): Promise<void> {
   const rows = await enumerateNewEmails();
   if (!rows.length) {
     if (TEST_MODE) log('tick: no new emails');
+    else await catchUpDone(0, 0);
     return;
   }
 
@@ -413,6 +417,7 @@ async function tick(): Promise<void> {
       log(`tick: extracted ${JSON.stringify(counts)}`);
       const wb = await writeBackAndDigest(parsed);
       await sendDigest(wb);
+      if (!TEST_MODE) await catchUpDone(rows.length, [...wb.signalsByMsg.values()].reduce((a, b) => a + b, 0));
 
       // Mark each enumerated row, carrying its per-email artifact count.
       if (!TEST_MODE) {
@@ -429,6 +434,7 @@ async function tick(): Promise<void> {
   // re-enumerate the same emails every tick.
   if (!TEST_MODE) {
     for (const r of rows) markEmailExtracted({ message_id: r.message_id });
+    await catchUpDone(rows.length, 0);
   }
   log(`tick: marked ${rows.length} email(s) extracted`);
 }

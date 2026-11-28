@@ -2,8 +2,9 @@ import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { dirname } from 'path';
-import { setMemory, getMemory, createTask, saveFact, searchFacts, factsAbout, completeFact, extendFactValidity, getRecentHygieneActions, revertHygieneRun, factsForSubject, deleteFacts, type Fact } from '../db.js';
+import { setMemory, getMemory, createTask, saveFact, searchFacts, factsAbout, completeFact, extendFactValidity, getRecentHygieneActions, revertHygieneRun, type Fact } from '../db.js';
 import type { ToolDef, ToolContext } from './index.js';
+import { applyForget, forgetCounts, forgetPlan } from '../memory/forget.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..', '..');
@@ -168,30 +169,27 @@ export const memoryTools: ToolDef[] = [
   {
     definition: {
       name: 'forget',
-      description: 'Permanently delete things you remember, when the owner asks ("forget that", "delete what you know about Sam", "forget my old address"). Pass fact_ids for specific facts (find them with search_facts / facts_about / recall_memory first), or subject to delete every fact about that subject. First call with confirm=false to see exactly what would be deleted; if it matches what the owner asked, call again with confirm=true. Tell the owner what you deleted in one line. This cannot be undone.',
+      description: 'Permanently delete things you remember, when the owner asks ("forget that", "delete what you know about Sam", "forget my old address", "forget that text about the surprise"). Pass fact_ids for specific facts (find them with search_facts / facts_about / recall_memory first), subject to delete every fact, statement, page and thing about that subject, and/or phrase to blank every record entry (texts, chats, calls, Omi conversations) that contains those exact words. First call with confirm=false to see exactly what would be deleted, with counts; if it matches what the owner asked, call again with confirm=true. Tell the owner what you deleted in one line, with the counts. This cannot be undone.',
       input_schema: {
         type: 'object' as const,
         properties: {
           fact_ids: { type: 'array', items: { type: 'number' }, description: 'Specific fact ids to delete.' },
-          subject: { type: 'string', description: 'Delete every fact whose subject is exactly this (e.g. "sam", "home address").' },
+          subject: { type: 'string', description: 'Delete every fact whose subject is exactly this (e.g. "sam", "home address"), and the statements, page and thing by that name.' },
+          phrase: { type: 'string', description: 'Exact words (3+ characters): blank every record entry containing them.' },
           confirm: { type: 'boolean', description: 'false = preview only (default); true = delete.' },
         },
         required: [],
       },
     },
     handler: async (input) => {
-      const { fact_ids, subject, confirm } = input as { fact_ids?: number[]; subject?: string; confirm?: boolean };
-      const rows = subject?.trim() ? factsForSubject(subject) : [];
-      const ids = [...new Set([...(fact_ids ?? []).map(Number).filter((n) => n > 0), ...rows.map((r) => r.id)])];
-      if (ids.length === 0) return subject ? `No facts with subject "${subject}". Try search_facts to find the right ones.` : 'Pass fact_ids or subject.';
-      if (!confirm) {
-        const preview = rows.length
-          ? rows.slice(0, 20).map((r) => `#${r.id} ${r.subject} ${r.predicate}: ${r.object}`).join('\n')
-          : ids.map((id) => `#${id}`).join(', ');
-        return `Would delete ${ids.length} fact(s):\n${preview}\nCall forget again with confirm=true to delete them.`;
-      }
-      const n = deleteFacts(ids);
-      return `Deleted ${n} fact(s). They're gone from memory.`;
+      const { fact_ids, subject, phrase, confirm } = input as { fact_ids?: number[]; subject?: string; phrase?: string; confirm?: boolean };
+      if (!fact_ids?.length && !subject?.trim() && !phrase?.trim()) return 'Pass fact_ids, subject or phrase.';
+      const plan = forgetPlan({ factIds: fact_ids, subject, phrase });
+      const counts = forgetCounts(plan);
+      if (counts === 'nothing') return subject ? `Nothing stored with subject "${subject}"${phrase ? ` or containing "${phrase}"` : ''}. Try search_facts or recall_memory to find the right ones.` : 'Nothing matches. Try search_facts or recall_memory to find the right ones.';
+      if (!confirm) return `Would delete ${counts}:\n${plan.preview.join('\n') || plan.factIds.map((id) => `#${id}`).join(', ')}\nCall forget again with confirm=true to delete them.`;
+      const done = applyForget(plan);
+      return `Deleted ${forgetCounts({ ...plan, factIds: Array(done.facts).fill(0), statementIds: Array(done.statements).fill(0), episodeIds: Array(done.record).fill(''), pageIds: Array(done.pages).fill(0), thingIds: Array(done.things).fill(0) })}. They're gone from memory.`;
     },
   },
 

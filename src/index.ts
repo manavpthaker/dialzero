@@ -138,6 +138,8 @@ async function main() {
     ['disk-watch', startDiskWatch],
     // The first start after a reboot: noted, so the next check-in and replies say so for a day.
     ['reboot-watch', startRebootWatch],
+    // The record (episodes) fills live every few minutes, and its search index with it (EPISODES_ENABLED).
+    ['episodes', () => { void import('./memory/episodes-live.js').then((m) => m.startEpisodesLive()).catch((err) => console.error('[episodes] start:', err)); }],
   ];
   for (const [key, start] of services) {
     if (!isOwnedOn('start', key)) continue;

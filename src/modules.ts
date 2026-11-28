@@ -274,6 +274,7 @@ export const MODULES: ModuleSpec[] = [
     description: 'Remembers facts, people and past conversations, and quietly picks up promises and deadlines from your texts.',
     defaultEnabled: true,
     tools: ['memory', 'people', 'relationships', 'messages', 'recall'],
+    start: ['episodes'],
     daemons: ['imessage-daemon'],
     launchd: ['imessage-daemon', 'contacts-sync'],
     env: [
@@ -288,6 +289,13 @@ export const MODULES: ModuleSpec[] = [
       { key: 'IMESSAGE_HISTORY_BATCH', example: '75', description: 'Old messages read per pass.' },
       { key: 'IMESSAGE_HISTORY_INTERVAL_MS', example: '600000', description: 'How often history mining runs.' },
       { key: 'IMESSAGE_HISTORY_MAX_OBSERVATIONS', example: '12', description: 'Most facts saved per history pass.' },
+      { key: 'EPISODES_ENABLED', example: 'true', featureSwitch: { defaultOn: true }, description: 'false = stop keeping the record (every text in your own threads, your chats with the assistant, calls, jobs, Omi conversations) that recall searches. Codes and passwords are never kept.' },
+      { key: 'EPISODES_INTERVAL_MIN', example: '5', description: 'How often new rows go into the record and its search index, in minutes.' },
+      { key: 'MEMORY_EMBED_MODEL', description: 'Turn on meaning search for the record with a local embedding model (e.g. Xenova/bge-small-en-v1.5). Empty = keyword search only (the default). Then run `npm run memory:embed`.' },
+      { key: 'MEMORY_EMBED_DIR', description: 'Where transformers.js and its models live (default ~/.cache/assistant-embed). Not a dependency of this repo.' },
+      { key: 'MEMORY_EMBED_MIN_FREE_PCT', example: '25', description: 'memory:embed waits when less than this much memory is free (one heavy job at a time).' },
+      { key: 'STATEMENTS_MODEL', description: 'Model for `npm run memory:statements` (checked facts with a quote). Default OPENAI_MODEL.' },
+      { key: 'CLEANUP_VOTES', example: '5', description: 'memory:statements --cleanup reads each set this many times and applies only what most runs agree on.' },
     ],
     deps: [],
     setupChecks: (env) => {
