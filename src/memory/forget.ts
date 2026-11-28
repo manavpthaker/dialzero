@@ -4,7 +4,8 @@
 //   the record   entries containing the owner's exact words are blanked and kept only as a tombstone, so a refill
 //                never brings them back; their search docs and vectors go too
 //   pages        the page about that person or area (src/context-pages.ts)
-//   things       the thing by that name and its links (src/entities.ts)
+//   things       the thing by that name, its names, links and playbook entries (src/entities.ts); facts filed
+//                under it are unfiled
 // First a preview with counts per store; nothing changes until the owner confirms.
 import db, { deleteFacts, factsForSubject } from '../db.js';
 import { ensureEpisodes, hasTable } from './episodes.js';
@@ -17,6 +18,7 @@ export interface ForgetPlan { factIds: number[]; statementIds: number[]; episode
 const MIN_PHRASE = 3;
 const pageTable = () => hasTable('context_pages');
 const thingTable = () => hasTable('entities');
+const hasColumn = (t: string, c: string) => (db.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).some((r) => r.name === c);
 
 /** What would be forgotten. Read-only. */
 export function forgetPlan(ask: ForgetAsk): ForgetPlan {
@@ -68,7 +70,9 @@ export function applyForget(p: ForgetPlan): { facts: number; statements: number;
       out.pages += db.prepare('DELETE FROM context_pages WHERE id = ?').run(id).changes;
     }
     if (thingTable()) for (const id of p.thingIds) {
-      if (hasTable('entity_links')) db.prepare('DELETE FROM entity_links WHERE entity_id = ?').run(id);
+      if (hasTable('entity_links')) db.prepare('DELETE FROM entity_links WHERE a = ? OR b = ?').run(id, id);
+      if (hasColumn('facts', 'entity_id')) db.prepare('UPDATE facts SET entity_id = NULL WHERE entity_id = ?').run(id);
+      if (hasTable('playbooks')) db.prepare('DELETE FROM playbooks WHERE entity_id = ?').run(id);
       if (hasTable('entity_aliases')) db.prepare('DELETE FROM entity_aliases WHERE entity_id = ?').run(id);
       out.things += db.prepare('DELETE FROM entities WHERE id = ?').run(id).changes;
     }

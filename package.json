@@ -89,6 +89,8 @@
     "test:omi": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-omi.ts",
     "test:omi-backfill": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-omi-backfill.ts",
     "test:context-pages": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-context-pages.ts",
+    "test:entities": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-entities.ts",
+    "test:playbooks": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-playbooks.ts",
     "pages:build": "tsx scripts/build-context-pages.ts",
     "test:omi-live": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-omi-live.ts",
     "test:memory": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-memory.ts",

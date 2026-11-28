@@ -18,6 +18,7 @@ import { getRecentDetails } from './cos-outbound.js';
 import { healthBlock } from './capability-health.js';
 import { dateMath } from './memory/date-math.js';
 import { pagesForMessage, renderPage } from './context-pages.js';
+import { thingsFor } from './context-things.js';
 import { personContextBlock } from './person-context.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -722,14 +723,22 @@ export function loadSystemBlocks(
   // What the daily checks found broken (capability-health.ts), so a reply that depends on it says so first.
   const health = !isSharedAudience && user.tone === 'direct' ? healthBlock() : '';
   if (health) dynamicParts.push(health);
-  // The page for who or what this is about (src/context-pages.ts), and "text mom" → who that is and what's live
-  // with them (src/person-context.ts). Pages hold what Omi heard, so they come in only in the owner's own chat.
+  // The page for who or what this is about (src/context-pages.ts), the projects and playbooks (src/context-things.ts),
+  // and "text mom" → who that is and what's live with them (src/person-context.ts). Pages hold what Omi heard, so
+  // they (and the projects and playbooks) come in only in the owner's own chat.
   if (userMessage && !isSharedAudience && user.tone === 'direct') {
     const own = isOwnerOwnChat(group, user);
     if (own) {
       try {
         const pages = pagesForMessage({ people: extractProperNounCandidates(userMessage), text: userMessage.slice(0, 600) }).map((p) => renderPage(p, { maxChars: 1800 }).text);
         if (pages.length) dynamicParts.push(`\n--- Pages (what is true now; each line names its source) ---\n${pages.join('\n\n').slice(0, 3800)}`);
+      } catch { /* best effort */ }
+      // The projects it's about, and how the owner does the thing they asked for (src/context-things.ts). The playbook
+      // is the one thing that says how, so it isn't cut down for loose facts.
+      try {
+        const t = thingsFor(userMessage.slice(0, 600));
+        if (t.playbook) dynamicParts.push(`\n--- How the owner does this (follow it; don't ask them how) ---\n${t.playbook.slice(0, 6400)}`);
+        if (t.cards.length) dynamicParts.push(`\n--- Projects (stage, next step, people, playbooks) ---\n${t.cards.map((c) => c.text).join('\n\n').slice(0, 2800)}`);
       } catch { /* best effort */ }
     }
     try { const who = personContextBlock(userMessage, Date.now(), { ownerChat: own }); if (who) dynamicParts.push(who); } catch { /* best effort */ }
