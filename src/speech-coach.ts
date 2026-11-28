@@ -143,18 +143,22 @@ function rowById(id: string): SpeechRow | undefined {
 // ── coaching (one model call per conversation) ───────────────────────────────
 export interface CoachDeps {
   call: (tool: string, args: Record<string, unknown>) => Promise<string>;
+  /** The whole transcript over REST, or null to fall back to MCP (capped at 500 segments). */
+  rest: (id: string) => Promise<string | null>;
   complete: (system: string, prompt: string) => Promise<string>;
   stage: typeof stageSection;
   now: () => number;
 }
 const defaultDeps: CoachDeps = {
   call: async (tool, args) => (await import('./omi-sync.js')).omiCall(tool, args),
+  rest: async (id) => (await import('./omi-sync.js')).omiConversationRest(id),
   complete: (system, prompt) => withLlmContext({ caller: 'speech-coach', lane: 'batch' }, () =>
     openAIText({ model: OPENAI_MODEL, system, prompt, maxOutputTokens: 1400, reasoningEffort: 'low' })),
   stage: stageSection,
   now: () => Date.now(),
 };
 let deps = defaultDeps;
+const readTranscript = async (id: string) => (await deps.rest(id)) ?? deps.call('get_conversation_by_id', { conversation_id: id, max_chars: 40_000, max_segments: 500 });
 export function setCoachDeps(over: Partial<CoachDeps> | null): void { deps = over ? { ...defaultDeps, ...over } : defaultDeps; }
 
 export function coachPrompt(card: ConvoRef, setting: string, withNames: string, m: SpeakingMetrics, transcript: string): { system: string; prompt: string } {
@@ -275,7 +279,7 @@ export async function weeklySpeakingReport(days = 7): Promise<string | null> {
     const m = JSON.parse(r.metrics_json) as SpeakingMetrics;
     let c = r.coaching_json ? (JSON.parse(r.coaching_json) as Coaching) : null;
     if (!c) {
-      const segs = parseSegments(await deps.call('get_conversation_by_id', { conversation_id: r.conversation_id, max_chars: 40_000, max_segments: 500 }));
+      const segs = parseSegments(await readTranscript(r.conversation_id));
       if (segs.length) c = await coach({ id: r.conversation_id, title: r.title, start: r.started_at ?? undefined }, r.setting ?? 'other', r.with_names ?? '', m, segs);
     }
     lines.push('', formatReview(r, m, c));
@@ -324,7 +328,7 @@ export async function reviewOnDemand(input: { about?: string; date?: string; day
   // The same call is often recorded twice: read the candidates, keep the cleanest real one.
   let best: { card: Card; segs: Segment[]; m: SpeakingMetrics; q: number } | null = null;
   for (const card of cards) {
-    const segs = parseSegments(await deps.call('get_conversation_by_id', { conversation_id: card.id, max_chars: 40_000, max_segments: 500 }));
+    const segs = parseSegments(await readTranscript(card.id));
     const m = speakingMetrics(segs);
     if (!isRealTalk(m)) continue;
     const q = recordingQuality(segs);

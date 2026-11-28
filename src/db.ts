@@ -2316,9 +2316,9 @@ export function saveFact(f: {
   sensitive?: boolean;
   valid_until?: string;
   mode?: 'append' | 'supersede';
-  /** Canonical person link. If omitted, saveFact attempts an exact-name auto-bind
-   *  to a row in `people` (case-insensitive). Set explicitly when the caller
-   *  already knows the person id (calendar/spark/linkedin hooks). */
+  /** Canonical person link. If omitted, saveFact binds to the one row in `people`
+   *  with exactly this name (case-insensitive). Set explicitly when the caller
+   *  already knows the person id; null means "looked, not sure": stays unlinked. */
   person_id?: number | null;
 }): number {
   const subject = f.subject.trim().toLowerCase();
@@ -2332,13 +2332,15 @@ export function saveFact(f: {
   // Auto-bind: if the caller didn't pass a person_id, try to resolve the subject
   // to a person row via strict exact-name match (case-insensitive). Strict match
   // avoids false binds — "John" wouldn't bind to "John Smith".
+  // Auto-bind when the caller didn't say: the one person with exactly this name. Two records with one
+  // name bind to neither, and an explicit null ("looked, not sure") stays unlinked.
   let personId: number | null = f.person_id ?? null;
-  if (personId === null) {
+  if (f.person_id === undefined) {
     try {
-      const hit = db
-        .prepare('SELECT id FROM people WHERE name = ? COLLATE NOCASE LIMIT 1')
-        .get(subject) as { id: number } | undefined;
-      if (hit) personId = hit.id;
+      const hits = db
+        .prepare('SELECT id FROM people WHERE name = ? COLLATE NOCASE LIMIT 2')
+        .all(subject) as Array<{ id: number }>;
+      if (hits.length === 1) personId = hits[0].id;
     } catch { /* ignore — auto-bind is opportunistic */ }
   }
 
