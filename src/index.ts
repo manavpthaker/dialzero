@@ -332,6 +332,7 @@ async function main() {
     ['scorecard', startScorecard],                 // weekly scorecard into Sunday's morning check-in
     ['entities', () => { void import('./entities.js').then((m) => m.startEntities()).catch((err) => console.error('[entities] start:', err)); }], // nightly things index and playbooks; ENTITIES_ENABLED
     ['context-pages', () => { void import('./context-pages-build.js').then((m) => m.startContextPages()).catch((err) => console.error('[context-pages] start:', err)); }], // nightly person and area pages; CONTEXT_PAGES_ENABLED
+    ['people-linking', () => { void import('./people/link-pass.js').then((m) => m.startPeopleLinking()).catch((err) => console.error('[people-link] start:', err)); }], // nightly identity refresh + record links; PEOPLE_LINKING_ENABLED
   ];
 
   const started: string[] = [];

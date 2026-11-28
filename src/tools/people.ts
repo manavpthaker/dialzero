@@ -13,6 +13,7 @@ import {
   type Person,
   type Interaction,
 } from '../db.js';
+import { setBusinessMark } from '../people/business.js';
 import { answerAsk, candidatesForName, canonicalPerson, listMerges, mergePeople, NODE_BASE, openAsks, personName, undoMerge } from '../people/identity.js';
 
 function profileLine(p: Person): string {
@@ -295,6 +296,28 @@ export const peopleTools: ToolDef[] = [
       }
       if (typeof yes !== 'boolean') return 'Need yes or no.';
       return answerAsk(answer_id, yes, note ?? '');
+    },
+  },
+  {
+    definition: {
+      name: 'mark_business',
+      description: 'The owner says a contact is a business (a store, a bank, a lab) or a person after all. Businesses are left out of who the owner talks to and never counted as a person. The owner\'s answer wins over the rule both ways. Owner only.',
+      input_schema: {
+        type: 'object' as const,
+        properties: {
+          person: { type: 'string', description: 'The contact: a name or #person:N.' },
+          business: { type: 'boolean', description: 'true = a business; false = a person.' },
+        },
+        required: ['person', 'business'],
+      },
+    },
+    handler: async (input, ctx) => {
+      if (!isOwner(ctx)) return NOT_OWNER;
+      const { person, business } = input as { person: string; business: boolean };
+      const p = onePerson(person);
+      if ('error' in p) return p.error;
+      setBusinessMark(p.id, !!business);
+      return `${personName(p.id)} is ${business ? 'a business' : 'a person'} from now on.`;
     },
   },
 ];
