@@ -183,6 +183,8 @@ export interface InboundMessageSource {
   rowId: number;
   guid: string | null;
   timestamp: string;
+  /** The message was a voice note; its text is the transcript. */
+  voice?: boolean;
 }
 
 function familyHistoryMetadata(message: MessageRow): string {
@@ -1020,6 +1022,7 @@ export async function runAgent(
           turnId,
           turnStartedAt: `${turnStartedAt.replace(' ', 'T')}Z`,
           currentMessage: userMessage,
+          voiceTurn: sourceMessage?.voice || undefined,
           systemAuthored: systemAuthored || undefined,
           recentMessages: [...familyHistory, ...sameRunFamilyCalendarReads],
           recipient,

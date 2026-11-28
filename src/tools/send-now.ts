@@ -13,15 +13,43 @@ import {
   proposeAction, confirmAction, markActionExecuting, markActionDone, markActionFailed,
   getAction, getPersonById, listRecentActions,
 } from '../db.js';
+import db from '../db.js';
 import { checkActionsEnabled } from '../lib/spend-cap.js';
 import { ownerAsked } from '../lib/owner-request.js';
 import { prepareSendEmail, prepareSendIMessage, runSendEmail, runSendIMessage } from './outbound-send.js';
 
-export const SEND_WORDS = /\b(te?xt|texting|tell|message|msg|e-?mail|reply|respond|send|ask|shoot)\b|\blet\b[^.?!]{1,40}\bknow\b/i;
+export const SEND_WORDS = /\b(te?xt|tex|texting|tell|message|msg|e-?mail|reply|respond|send|ask|shoot)\b|\blet\b[^.?!]{1,40}\bknow\b/i;
 
-/** True when `quote` is the owner's own words asking to text/email/tell someone. */
+/** A voice note: the transcript rides on the message (src/channels/imessage.ts). */
+export function isVoiceTurn(context?: ToolContext): boolean {
+  return Boolean(context?.voiceTurn) || /\[Voice message\]:/.test(context?.currentMessage ?? '');
+}
+
+/** The owner's own words, but spoken without a send verb (only good for someone they've written to before). */
+export function spokenSendOnly(quote: string, context?: ToolContext): boolean {
+  return !ownerAsked(quote, context, SEND_WORDS) && isVoiceTurn(context) && ownerAsked(quote, context, /\S/);
+}
+
+/**
+ * True when `quote` is the owner's own words asking to text/email/tell someone. Spoken, the verb is often lost or
+ * misheard ("Text Alex that…" comes through as "Tex and Lex that…"), so on a voice turn their own words are enough;
+ * a first message to someone new still waits for a go (the handler checks `sentBefore`).
+ */
 export function ownerAskedToSend(quote: string, context?: ToolContext): boolean {
-  return ownerAsked(quote, context, SEND_WORDS);
+  return ownerAsked(quote, context, SEND_WORDS) || spokenSendOnly(quote, context);
+}
+
+/** True when the assistant has already sent this recipient a text or email, or the owner has texted them from this Mac. */
+export function sentBefore(to: string | string[]): boolean {
+  const all = (Array.isArray(to) ? to : [to]).map((t) => t.trim()).filter(Boolean);
+  if (!all.length) return false;
+  return all.every((t) => {
+    const tail = t.includes('@') ? t.toLowerCase() : t.replace(/\D/g, '').slice(-10);
+    if (!tail) return false;
+    const done = db.prepare(`SELECT 1 FROM actions WHERE status = 'done' AND tool_name IN ('send_imessage', 'send_email') AND lower(payload_json) LIKE ? LIMIT 1`).get(`%${tail}%`);
+    if (done) return true;
+    return !!db.prepare(`SELECT 1 FROM imessage_log WHERE direction = 'out' AND chat_id LIKE ? LIMIT 1`).get(`%${tail}%`);
+  });
 }
 
 type Executor = typeof runSendIMessage;
@@ -87,6 +115,11 @@ Use propose_action with send_imessage / send_email instead when the message is Y
       const toolName = channel === 'email' ? 'send_email' : 'send_imessage';
       const prepared = channel === 'email' ? prepareSendEmail(fields) : prepareSendIMessage(fields);
       if ('error' in prepared) return `Not sent: ${prepared.error}`;
+
+      // A spoken ask without a send verb only goes to someone they've written to before.
+      if (spokenSendOnly(String(i.owner_request ?? ''), context) && !sentBefore(prepared.payload.to as string | string[])) {
+        return `Not sent: a first message to someone new needs a go. Use propose_action with ${toolName}.`;
+      }
 
       const payloadJson = JSON.stringify(prepared.payload);
       if (recentDuplicate(toolName, payloadJson)) return 'Already sent that exact message in the last 10 minutes; not sending it again.';

@@ -81,6 +81,8 @@ export type IMessageSourceMetadata = {
   timestamp: string;
   /** Opaque, stable identity for idempotent downstream action receipts. */
   key: string;
+  /** The text is a voice note's transcript. */
+  voice?: boolean;
 };
 
 type MessageHandler = (msg: {
@@ -632,6 +634,7 @@ async function dispatchMessage(args: DispatchMessageArgs): Promise<void> {
   let document = suppliedDocument;
   let audioPath = suppliedAudioPath;
   let text = cleaned;
+  let voice = false;
   let unsupportedAttachmentMultiplicity = false;
   let incompleteAttachmentSet = false;
 
@@ -666,6 +669,7 @@ async function dispatchMessage(args: DispatchMessageArgs): Promise<void> {
         }
         // Prepend any typed caption, then the voice transcript.
         text = text ? `${text}\n\n[Voice message]: ${transcript}` : transcript;
+        voice = true;
       } else if (!text && !image && !document) {
         // Couldn't transcribe and there's nothing else to act on.
         text = "(I received a voice message but couldn't transcribe it.)";
@@ -705,7 +709,7 @@ async function dispatchMessage(args: DispatchMessageArgs): Promise<void> {
       text,
       image,
       document,
-      sourceMessage,
+      sourceMessage: voice ? { ...sourceMessage, voice: true } : sourceMessage,
     });
     if (durableFamily && !markFamilyIMessageSucceeded(familyInboxId)) {
       throw new Error('Family inbox completion transition failed.');

@@ -37,7 +37,10 @@ export async function listRawEvents(
     orderBy: 'startTime',
     maxResults: 50,
   });
-  return res.data.items ?? [];
+  // A cancellation the assistant knows about (an email, the owner's word) leaves the day even while a lagging feed
+  // still shows the event (src/event-cancels.ts).
+  const { withoutCancelled } = await import('../event-cancels.js');
+  return withoutCancelled(res.data.items ?? []);
 }
 
 /**
@@ -154,7 +157,8 @@ export const calendarTools: ToolDef[] = [
         maxResults: 20,
       });
 
-      const events = res.data.items || [];
+      const { withoutCancelled } = await import('../event-cancels.js');
+      const events = withoutCancelled(res.data.items || []);
       if (events.length === 0) return 'No events found.';
 
       return events
@@ -242,6 +246,26 @@ export const calendarTools: ToolDef[] = [
       const allInvited = Array.from(new Set([...(attendees ?? []), ...homeAttendee].map((e) => e.trim().toLowerCase()).filter(Boolean)));
       const inviteNote = allInvited.length > 0 ? ` (invites sent to ${allInvited.join(', ')})` : '';
       return `Created event: "${title}" on ${date} ${start_time}–${end_time}${inviteNote} [event_id:${eventId}]`;
+    },
+  },
+  {
+    definition: {
+      name: 'mark_event_cancelled',
+      description: 'Record that a calendar event is cancelled while the calendar still shows it (a subscribed or shared calendar can lag for hours). USE WHEN: you learn a meeting was cancelled from an email, a message, or the owner\'s own words, but it still shows on their calendar. The morning briefing, wake-up call and meeting reminders stop showing it. Never use it to hide an event that is still on, and not for events on their own calendar (use delete_event).',
+      input_schema: {
+        type: 'object' as const,
+        properties: {
+          title: { type: 'string', description: 'The event title as the calendar shows it ("Team sync")' },
+          date: { type: 'string', description: 'yyyy-MM-dd of the cancelled occurrence' },
+        },
+        required: ['title', 'date'],
+      },
+    },
+    handler: async (input) => {
+      const { title, date } = input as { title?: string; date?: string };
+      if (!title?.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(date ?? '')) return 'Need the event title and its date (yyyy-MM-dd).';
+      (await import('../event-cancels.js')).markCancelled(title.trim(), date!, 'assistant');
+      return `Marked "${title.trim()}" on ${date} as cancelled: the day's plan and reminders won't show it.`;
     },
   },
   {

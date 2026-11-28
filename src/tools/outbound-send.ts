@@ -88,7 +88,8 @@ export function prepareSendIMessage(p: Record<string, unknown>): Prepared {
   const who = person ? `${person.name} (${handle})` : handle;
   return {
     payload: { to: handle, text, person_id: person?.id ?? null, name: person?.name ?? null },
-    summary: `Text ${who}: "${preview(text)}"`,
+    // The owner approves the exact text that goes: line breaks and all, never cut short.
+    summary: `Text ${who}: "${text}"`,
   };
 }
 

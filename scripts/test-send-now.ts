@@ -105,6 +105,37 @@ try {
     assert.equal(sent.length, 1, 'no second send');
   });
 
+  await check('a voice note whose send verb was misheard still counts, owner only', () => {
+    const voice = { ...ctx, voiceTurn: true, currentMessage: "Tex and Lex that the game's starting and we saved a seat" };
+    assert.equal(sendNow.ownerAskedToSend("Tex and Lex that the game's starting and we saved a seat", voice), true);
+    assert.equal(sendNow.ownerAskedToSend("the game's starting and we saved a seat", voice), true, 'their spoken words, no verb');
+    assert.equal(sendNow.ownerAskedToSend('the deal is off for good', voice), false, 'still only their words');
+    assert.equal(sendNow.ownerAskedToSend("the game's starting and we saved a seat", { ...voice, userId: 'partner' }), false, 'owner only');
+    assert.equal(sendNow.ownerAskedToSend('Running 10 late, sorry', { ...ctx, currentMessage: 'Running 10 late, sorry' }), false, 'typed: a send verb is still needed');
+    const captioned = { ...ctx, currentMessage: "fyi\n\n[Voice message]: the game's starting and we saved a seat" };
+    assert.equal(sendNow.ownerAskedToSend("the game's starting and we saved a seat", captioned), true, 'a captioned voice note is marked in its text');
+  });
+
+  await check('a spoken send without a verb: someone they have texted goes, a first message to someone new waits for a go', async () => {
+    const voice = { ...ctx, voiceTurn: true, currentMessage: "the game's starting and we saved a seat" };
+    db.upsertPerson({ name: 'Jordan Park', phones: ['202-555-0144'] });
+    const before = sent.length;
+    const fresh = String(await handler({ owner_request: "the game's starting and we saved a seat", channel: 'imessage', person: 'Jordan Park', text: "The game's starting, we saved you a seat" }, voice));
+    assert.match(fresh, /first message to someone new needs a go/);
+    assert.equal(sent.length, before, 'nothing sent');
+    const known = String(await handler({ owner_request: "the game's starting and we saved a seat", channel: 'imessage', person: 'Priya Test', text: "The game's starting, we saved you a seat" }, voice));
+    assert.match(known, /^Sent to Priya Test/, 'texted before (the earlier send), so it goes');
+    assert.equal(sent.length, before + 1);
+  });
+
+  await check('a text proposal shows the exact text that will be sent', async () => {
+    const { prepareSendIMessage } = await import('../src/tools/outbound-send.js');
+    const long = `Hi Alex,\n\nThe plan for Saturday: ${'we meet at the park, then lunch. '.repeat(25)}See you!`;
+    const p = prepareSendIMessage({ to: '202-555-0161', text: long });
+    assert.ok(!('error' in p));
+    if (!('error' in p)) assert.ok(p.summary.endsWith(`"${long}"`), 'word for word, line breaks kept, not cut');
+  });
+
   await check('sends an email via the email preparer', async () => {
     const m = 'email the landlord at landlord@example.com about the leak under the sink';
     const out = String(await handler({ owner_request: 'email the landlord at landlord@example.com about the leak', channel: 'email', to: 'landlord@example.com', subject: 'Leak under the sink', body: 'Hi, the kitchen sink is leaking. Can someone come by?' }, { ...ctx, currentMessage: m }));

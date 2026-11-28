@@ -61,6 +61,8 @@ export interface ToolContext {
   sourceMessageGuid?: string | null;
   /** Exact text from the current inbound message, never prior conversation. */
   currentMessage?: string;
+  /** The current message was a voice note (its text is the transcript). */
+  voiceTurn?: boolean;
   /** True when a scheduler, pulse or daemon authored this run (not a live message). */
   systemAuthored?: boolean;
   /** Timestamped, Family-only transcript used for bounded shared continuations. */

@@ -309,6 +309,7 @@ export const MODULES: ModuleSpec[] = [
       { key: 'GOOGLE_CALENDAR_CLIENT_SECRET', required: true, secret: true, description: 'Google OAuth client secret.' },
       { key: 'GOOGLE_CALENDAR_REFRESH_TOKEN', required: true, secret: true, description: 'Written by npm run auth:google.' },
       { key: 'GOOGLE_AUTH_REDIRECT', description: 'Only to finish npm run auth:google from another device. Default http://localhost:3333/callback.' },
+      { key: 'EVENT_CANCELS_LIVE', example: '', description: 'Testing only: true = scan email for cancellations even against an isolated test database.' },
       { key: 'HOME_AUTO_ATTENDEE', description: 'Email invited to events created from the household chat. Blank = nobody.' },
     ],
     deps: [],
