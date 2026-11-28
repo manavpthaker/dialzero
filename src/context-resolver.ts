@@ -4,7 +4,7 @@ import { waitingBlock } from './jobs.js';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { dirname } from 'path';
-import type { GroupConfig } from './group-resolver.js';
+import { getAllGroups, type GroupConfig } from './group-resolver.js';
 import type { User } from './user-resolver.js';
 import { listPendingActions, listFamilyListItems, getRecentMessagesWithMetadata, getOpenTasks, getOverdueTasksAll, getMemory, getRecentMemory, searchFacts, factsAbout, factsByPersonId, getFactsByType, peopleSearch, getRecentInteractions, searchIMessages, type Fact, type Person, type Interaction, type IMessageLogRow, getLatestLocation } from './db.js';
 import { toolRegistry } from './tools/index.js';
@@ -17,6 +17,8 @@ import { getRecentCheckinMeta, getRecentCheckin } from './checkins.js';
 import { getRecentDetails } from './cos-outbound.js';
 import { healthBlock } from './capability-health.js';
 import { dateMath } from './memory/date-math.js';
+import { pagesForMessage, renderPage } from './context-pages.js';
+import { personContextBlock } from './person-context.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
@@ -286,6 +288,8 @@ function renderRetrievedBlocks(opts: {
   factHits: Fact[];
   peopleHits: Person[];
   messageHits?: IMessageLogRow[];
+  /** A group whose audience is shared (others read it): no sensitive facts, whatever its key. */
+  shared?: boolean;
 }): string {
   const { groupKey, factHits, peopleHits, messageHits } = opts;
   const sections: string[] = [];
@@ -295,7 +299,7 @@ function renderRetrievedBlocks(opts: {
   // a household member can read), strip facts flagged sensitive from EVERY block.
   // Read `sensitive` via cast: the column exists in the live DB (added by the
   // import migration) but the committed Fact type in db.ts doesn't declare it yet.
-  const allowSensitive = SENSITIVE_OK_GROUPS.has(groupKey);
+  const allowSensitive = SENSITIVE_OK_GROUPS.has(groupKey) && !opts.shared && !isSharedGroupKey(groupKey);
   const visible = (fs: Fact[]): Fact[] =>
     allowSensitive ? fs : fs.filter((f) => !(f as { sensitive?: number | null }).sensitive);
 
@@ -391,14 +395,19 @@ function renderRetrievedBlocks(opts: {
 // Heuristic retrieval (the fallback): capitalized-token proper nouns + raw-text
 // FTS. Synchronous, no model call. Used when the message is system-authored
 // (no userMessage), or when the smart path is disabled or fails.
-function getRetrievedBlocks(userMessage: string | undefined, groupKey: string): string {
+/** A registered group others can read (audience 'shared'): fail closed on sensitive facts there. */
+function isSharedGroupKey(groupKey: string): boolean {
+  try { return getAllGroups().some((g) => g.key === groupKey && g.audience === 'shared'); } catch { return false; }
+}
+
+function getRetrievedBlocks(userMessage: string | undefined, groupKey: string, shared = false): string {
   const properNouns = userMessage ? extractProperNounCandidates(userMessage) : [];
   const factHits: Fact[] = userMessage
     ? [...searchFacts(userMessage, 8), ...properNouns.flatMap((n) => factsAbout(n, 4))]
     : [];
   const peopleHits: Person[] =
     userMessage && properNouns.length > 0 ? properNouns.flatMap((n) => peopleSearch(n, 2)) : [];
-  return renderRetrievedBlocks({ groupKey, factHits, peopleHits });
+  return renderRetrievedBlocks({ groupKey, factHits, peopleHits, shared });
 }
 
 // Smart retrieval (the CoS's memory reflex): a reasoning pass over the message +
@@ -517,6 +526,16 @@ function getRecentMemoryBlock(groupKey: string): string {
 // Cross-references that used to say "above"/"top" now say "below"/"in the session
 // context" because the retrieval + date blocks moved into the dynamic suffix, which
 // follows the static instructions.
+/**
+ * The owner's own chat with the assistant, and only that: the one place what Omi heard (and the pages built from it)
+ * may shape a draft or prep. Not a shared, partner or family chat, not a scheduled run.
+ */
+export function isOwnerOwnChat(group: GroupConfig, user: User): boolean {
+  let ownerId = 'owner';
+  try { ownerId = getProfileConfig().owner.id; } catch { /* default */ }
+  return group.key === 'admin' && group.audience !== 'shared' && user.id === ownerId && !user.systemAuthored;
+}
+
 export function loadSystemBlocks(
   group: GroupConfig,
   user: User,
@@ -703,6 +722,18 @@ export function loadSystemBlocks(
   // What the daily checks found broken (capability-health.ts), so a reply that depends on it says so first.
   const health = !isSharedAudience && user.tone === 'direct' ? healthBlock() : '';
   if (health) dynamicParts.push(health);
+  // The page for who or what this is about (src/context-pages.ts), and "text mom" → who that is and what's live
+  // with them (src/person-context.ts). Pages hold what Omi heard, so they come in only in the owner's own chat.
+  if (userMessage && !isSharedAudience && user.tone === 'direct') {
+    const own = isOwnerOwnChat(group, user);
+    if (own) {
+      try {
+        const pages = pagesForMessage({ people: extractProperNounCandidates(userMessage), text: userMessage.slice(0, 600) }).map((p) => renderPage(p, { maxChars: 1800 }).text);
+        if (pages.length) dynamicParts.push(`\n--- Pages (what is true now; each line names its source) ---\n${pages.join('\n\n').slice(0, 3800)}`);
+      } catch { /* best effort */ }
+    }
+    try { const who = personContextBlock(userMessage, Date.now(), { ownerChat: own }); if (who) dynamicParts.push(who); } catch { /* best effort */ }
+  }
 
   // Check-in replies. Check-ins number their items 1..5 (not task ids) and offer
   // "more"; a terse reply only makes sense against the message it answers.
@@ -764,7 +795,8 @@ export function loadSystemBlocks(
     ? ''
     : precomputedRetrieval !== undefined
       ? precomputedRetrieval
-      : getRetrievedBlocks(userMessage, group.key);
+      // Owner-private facts (Omi, sensitive) only for the owner's own turns: never a partner's, never a shared chat's.
+      : getRetrievedBlocks(userMessage, group.key, isSharedAudience || user.id !== getProfileConfig().owner.id);
   if (retrieved) dynamicParts.push(retrieved);
 
   // Voice-memo nudge: a long voice rant is usually thinking-out-loud, not a question.

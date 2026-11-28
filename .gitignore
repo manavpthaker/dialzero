@@ -30,6 +30,8 @@ config/profile.json
 context/shared/identity.md
 context/shared/voice.md
 context/shared/profile.md
+context/shared/profile.proposed.md
+context/shared/areas.json
 context/seeds/facts.json
 context/admin/CLAUDE.md
 context/personal/CLAUDE.md

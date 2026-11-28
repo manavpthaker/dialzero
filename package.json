@@ -88,6 +88,8 @@
     "test:chrome-health": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-chrome-health.ts",
     "test:omi": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-omi.ts",
     "test:omi-backfill": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-omi-backfill.ts",
+    "test:context-pages": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-context-pages.ts",
+    "pages:build": "tsx scripts/build-context-pages.ts",
     "test:memory": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-memory.ts",
     "test:statements": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-statements.ts",
     "memory:backfill": "tsx scripts/memory-backfill.ts",

@@ -62,7 +62,11 @@ export function applyForget(p: ForgetPlan): { facts: number; statements: number;
       out.record += db.prepare("UPDATE episodes SET title = NULL, body_text = NULL, body_json = NULL, participants_json = NULL, deleted_at = datetime('now') WHERE id = ? AND deleted_at IS NULL").run(id).changes;
       db.prepare('DELETE FROM episode_people WHERE episode_id = ?').run(id);
     }
-    if (pageTable()) for (const id of p.pageIds) out.pages += db.prepare('DELETE FROM context_pages WHERE id = ?').run(id).changes;
+    if (pageTable()) for (const id of p.pageIds) {
+      const key = (db.prepare('SELECT key FROM context_pages WHERE id = ?').get(id) as { key: string } | undefined)?.key;
+      if (key && hasTable('context_page_aliases')) db.prepare('DELETE FROM context_page_aliases WHERE page_key = ?').run(key);
+      out.pages += db.prepare('DELETE FROM context_pages WHERE id = ?').run(id).changes;
+    }
     if (thingTable()) for (const id of p.thingIds) {
       if (hasTable('entity_links')) db.prepare('DELETE FROM entity_links WHERE entity_id = ?').run(id);
       if (hasTable('entity_aliases')) db.prepare('DELETE FROM entity_aliases WHERE entity_id = ?').run(id);

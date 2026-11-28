@@ -10,6 +10,7 @@
 
 import db, { factsAbout, findPersonByEmail, getRecentInteractions, type Person } from '../db.js';
 import { getProfileConfig } from '../config.js';
+import { pageForPerson } from '../context-pages.js';
 
 const lc = (s: string) => s.trim().toLowerCase();
 
@@ -120,6 +121,14 @@ export function titlePeople(title: string, family: string[] = householdNames(), 
 
 /** What to remember about them: promises either way first, then other facts and the last contact. At most six lines. */
 export function personLines(person: Person): string[] {
+  // Their page (src/context-pages.ts), when there is one: what each side owes and what's true now, from the rows.
+  try {
+    const page = pageForPerson(person.id);
+    if (page) {
+      const out = [...page.now.iOwe.slice(0, 2).map((l) => `You owe: ${l.t}`), ...page.now.theyOwe.slice(0, 2).map((l) => `They owe you: ${l.t}`), ...page.now.current.slice(0, 2).map((l) => l.t), ...page.now.last.slice(0, 1).map((l) => `Last time: ${l.d ? `${l.d.slice(0, 10)} ` : ''}${l.t}`)];
+      if (out.length) return out.slice(0, 6);
+    }
+  } catch { /* no pages yet */ }
   const facts = factsAbout(person.name, 20);
   const promised = facts.filter((f) => /promis|owe|commit/i.test(f.predicate) || f.fact_type === 'commitment');
   const rest = facts.filter((f) => !promised.includes(f) && !f.sensitive);
