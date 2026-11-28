@@ -20,6 +20,7 @@ import { sendNowTools } from './send-now.js';
 import { webBookingTools, bookingBrowserTools } from './web-booking.js';
 import { instacartCartTools } from './instacart-cart.js';
 import { researchTools } from './research.js';
+import { travelTools } from './travel.js';
 import { webTaskTools, checkDownloadsTool, enterOwnerCodeTool, openSignInLinkTool, desktopTool, fillLoginTool, fill2faTool } from './web-task.js';
 import { jobTools } from './jobs.js';
 import { followupTools } from './followups.js';
@@ -95,7 +96,7 @@ export interface ToolDef {
 export const toolRegistry: Record<string, ToolDef[]> = {
   calendar: calendarTools,
   github: githubTools,
-  web: [...webTools, ...researchTools],
+  web: [...webTools, ...researchTools, ...travelTools],
   linkedin: linkedinTools,
   codex: codexTools,
   household: householdTools,

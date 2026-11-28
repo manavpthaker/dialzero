@@ -101,6 +101,7 @@
     "test:disk-watch": "tsx scripts/test-disk-watch.ts",
     "test:llm-credits": "tsx scripts/test-llm-credits.ts",
     "test:proof-before-promises": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-proof-before-promises.ts",
+    "test:travel": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-travel.ts",
     "texts:loops": "tsx scripts/text-loops-review.ts",
     "omi:reread": "tsx scripts/omi-reread.ts"
   },
