@@ -245,6 +245,10 @@ export function openItems(): OpenItem[] {
   return items.sort((a, b) => order[a.status] - order[b.status]);
 }
 
+// The closer fills this in (src/items/closer.ts): a setter keeps jobs.ts out of its import graph.
+let autoClosed: ((recentHours: number) => string[]) | null = null;
+export function setAutoClosedLines(fn: (recentHours: number) => string[]): void { autoClosed = fn; }
+
 /** Grouped plain-words list, for "what are you working on". */
 export function describeOpenItems(recentHours = 24): string {
   const items = openItems();
@@ -255,7 +259,11 @@ export function describeOpenItems(recentHours = 24): string {
   const since = new Date(Date.now() - recentHours * 3_600_000).toISOString();
   const done = listRecentJobRows(since, 5).filter((j) => j.status !== 'stopped');
   const finished = done.length ? `Finished lately\n${done.map((j) => `- ${j.title} ${j.status === 'done' ? '✅' : '⚠️'} ${j.outcome ?? ''}`.trim()).join('\n')}` : '';
-  const out = [group('waiting_on_you', 'Waiting on you'), group('working', 'Working on'), group('watching', 'Keeping an eye on'), finished].filter(Boolean).join('\n\n');
+  // Things that closed on their own (src/items/closer.ts), so the owner can say "undo that".
+  let auto: string[] = [];
+  try { auto = autoClosed?.(recentHours) ?? []; } catch { auto = []; }
+  const closedSelf = auto.length ? `Closed on their own lately (say "undo that" to bring one back)\n${auto.map((l) => `- ${l}`).join('\n')}` : '';
+  const out = [group('waiting_on_you', 'Waiting on you'), group('working', 'Working on'), group('watching', 'Keeping an eye on'), finished, closedSelf].filter(Boolean).join('\n\n');
   return out || 'Nothing in progress.';
 }
 

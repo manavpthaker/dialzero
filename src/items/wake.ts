@@ -3,7 +3,8 @@
 //   - a snooze wakes at its time;
 //   - a waiting item comes back on its check-back day ("<what> · nothing came back since Nov 19");
 //   - a new question on a snoozed item wakes it, so an ask is never hidden.
-// Every move goes through applyCommand as source 'wake'. Other parts add their own 15-minute steps (registerWakeStep).
+// Every move goes through applyCommand as source 'wake'. Other parts add their own 15-minute steps (registerWakeStep):
+// the closer (src/items/closer.ts, AUTO_CLOSE) closes loops whose outcome happened.
 import db from '../db.js';
 import { applyCommand } from './apply.js';
 import { itemsOn } from './follow-hook.js';
@@ -88,6 +89,8 @@ export function startItems(): void {
   };
   // A new item names its one real person from its origin (src/people/item-links.ts registers the hook).
   void import('../people/item-links.js').catch((err) => console.error('[items] people links:', err instanceof Error ? err.message : err));
+  // The closer's 15-minute step (AUTO_CLOSE).
+  void import('./closer.js').catch((err) => console.error('[items] closer:', err instanceof Error ? err.message : err));
   void mirror();
   mirrorTimer = setInterval(() => { void mirror(); }, 60_000);
   mirrorTimer.unref?.();
