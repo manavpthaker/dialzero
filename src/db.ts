@@ -3105,6 +3105,13 @@ export function mergePeople(keepId: number, dropIds: number[]): { merged: number
       out.facts += db.prepare('UPDATE facts SET person_id = ? WHERE person_id = ?').run(keepId, id).changes;
       db.prepare('UPDATE OR IGNORE relationship_events SET person_id = ? WHERE person_id = ?').run(keepId, id);
       db.prepare('UPDATE OR IGNORE relationship_plans SET person_id = ? WHERE person_id = ?').run(keepId, id);
+      // The identity model and the record follow the contact. (This is the old hard merge, after a backup;
+      // src/people/identity.ts#mergePeople is the undoable one.)
+      for (const [table, cols] of [['person_identifiers', ['person_id']], ['person_aliases', ['person_id']], ['person_edges', ['from_person', 'to_person']], ['episode_people', ['person_id']]] as const) {
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)) continue;
+        for (const c of cols) db.prepare(`UPDATE OR IGNORE ${table} SET ${c} = ? WHERE ${c} = ?`).run(keepId, id);
+        if (table !== 'person_identifiers') for (const c of cols) db.prepare(`DELETE FROM ${table} WHERE ${c} = ?`).run(id);
+      }
       db.prepare(`UPDATE people SET company = COALESCE(company, ?), role = COALESCE(role, ?), linkedin_url = COALESCE(linkedin_url, ?),
         relationship = COALESCE(relationship, ?), notes = COALESCE(notes, ?),
         last_contact = CASE WHEN last_contact IS NULL OR last_contact < ? THEN ? ELSE last_contact END WHERE id = ?`)

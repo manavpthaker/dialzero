@@ -1,4 +1,6 @@
-// Merge duplicate people from a plan file, after a backup of the database.
+// Merge duplicate people from a plan file, after a backup of the database. This is the hard merge: the duplicate
+// contact rows are deleted (the backup is the way back). For an undoable merge that keeps every contact row, use the
+// same_person tool or `npm run people:identity` (src/people/identity.ts).
 //   npx tsx scripts/people-merge.ts plan.json           show what would change
 //   npx tsx scripts/people-merge.ts plan.json --apply   back up the database, then merge
 // plan.json: { "merges": [{ "label": "Alex", "keep": 1, "drop": [4998, 5000] }],

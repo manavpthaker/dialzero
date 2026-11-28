@@ -8,7 +8,9 @@
 // chats with the assistant (admin, work, health) do, and only the owner's and the assistant's lines.
 import { createHash, randomBytes } from 'node:crypto';
 import { tagText, type Level, type Topic } from './sensitivity.js';
-import db, { findPersonByEmail, findPersonByPhone, getMemory, setMemory } from '../db.js';
+import db, { getMemory, setMemory } from '../db.js';
+import { ensureIdentity, ownerId, resolveIdentifier } from '../people/identity.js';
+import { linkEpisodeSafe, newLinkCache } from '../people/link.js';
 import { maskSecrets } from '../lib/redact.js';
 import { getProfileConfig } from '../config.js';
 import { isModuleOn } from '../modules.js';
@@ -104,11 +106,17 @@ export function parseAlert(text: string): Alert | null {
 
 // ---------- who someone is ----------
 
-/** The person on file for a phone or email handle (exact match only), or null. */
+/**
+ * The person a phone or email handle belongs to (exact match after normalising, through the identity model, merges
+ * followed), or null. The owner and rows that are not people (the assistant itself, a newsletter) are never anyone here.
+ */
 export function personForHandle(handle: string | null | undefined): number | null {
   const h = (handle ?? '').trim();
   if (!h || h === 'me') return null;
-  try { return (h.includes('@') ? findPersonByEmail(h) : findPersonByPhone(h))?.id ?? null; } catch { return null; }
+  try {
+    const p = resolveIdentifier('handle', h)?.personId ?? null;
+    return p != null && p === ownerId() ? null : p;
+  } catch { return null; }
 }
 /** Chats that are the assistant's own conversations (a user's DM, a configured group), already in `messages`. */
 export function isAssistantChat(chatId: string): boolean {
@@ -310,6 +318,10 @@ export function writeEpisodes(rows: Iterable<EpisodeIn>): { seen: number; insert
   const exists = db.prepare('SELECT id FROM episodes WHERE source = ? AND source_ref = ?');
   const delPeople = db.prepare('DELETE FROM episode_people WHERE episode_id = ?');
   const addPerson = db.prepare('INSERT OR IGNORE INTO episode_people (episode_id, person_id, role) VALUES (?, ?, ?)');
+  const dropMe = db.prepare('DELETE FROM episode_people WHERE episode_id = ? AND person_id = ?');
+  ensureIdentity();
+  const me = ownerId();
+  const links = newLinkCache();
   let seen = 0, inserted = 0, updated = 0;
   const now = isoNow();
   const batch: EpisodeIn[] = [];
@@ -332,6 +344,10 @@ export function writeEpisodes(rows: Iterable<EpisodeIn>): { seen: number; insert
       if (e.source === 'imessage' && e.trust === 'assistant') continue;
       if (e.actor != null) addPerson.run(id, e.actor, 'actor');
       for (const p of e.participants) addPerson.run(id, p, 'participant');
+      // People linking: the sender and participants by exact identifier, and the raw handles kept, so a number saved
+      // later on a contact links these entries too (src/people/link.ts).
+      linkEpisodeSafe(id, e, links);
+      if (me != null) dropMe.run(id, me);
     }
   });
   for (const e of rows) {

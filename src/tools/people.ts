@@ -1,4 +1,5 @@
-import type { ToolDef } from './index.js';
+import type { ToolContext, ToolDef } from './index.js';
+import { getOwner } from '../config.js';
 import {
   upsertPerson,
   findPersonByEmail,
@@ -12,6 +13,7 @@ import {
   type Person,
   type Interaction,
 } from '../db.js';
+import { answerAsk, candidatesForName, canonicalPerson, listMerges, mergePeople, NODE_BASE, openAsks, personName, undoMerge } from '../people/identity.js';
 
 function profileLine(p: Person): string {
   const head = `**${p.name}**`;
@@ -38,8 +40,29 @@ function resolvePerson(query: string): Person | undefined {
     const exact = findPersonByEmail(q);
     if (exact) return exact;
   }
-  const hits = peopleSearch(q, 1);
+  const hits = peopleByName(q, 1);
   return hits[0];
+}
+
+const isOwner = (c?: ToolContext) => { try { return !!c?.userId && c.userId === getOwner().id && !c.systemAuthored; } catch { return false; } };
+const NOT_OWNER = 'Only the owner can change who is who in their contacts.';
+
+/** A contact row for a person id (merges followed); a person node has none. */
+const contactOf = (id: number): Person | undefined => { const c = canonicalPerson(id); return c < NODE_BASE ? getPersonById(c) : undefined; };
+/** People by name: every name and nickname they go by (src/people/identity.ts), then the plain name/company/email search. */
+function peopleByName(q: string, limit: number): Person[] {
+  const out = new Map<number, Person>();
+  try { for (const id of candidatesForName(q)) { const p = contactOf(id); if (p) out.set(p.id, p); } } catch { /* identity tables not ready */ }
+  for (const p of peopleSearch(q, limit + 5)) { const k = contactOf(p.id) ?? p; out.set(k.id, k); }
+  return [...out.values()].slice(0, limit);
+}
+/** One person from an id ("#person:12", "12") or a name that points at exactly one. */
+function onePerson(ref: string | number): { id: number } | { error: string } {
+  const s = String(ref).trim().replace(/^#?person:/, '');
+  if (/^\d+$/.test(s)) { const id = Number(s); return contactOf(id) || id >= NODE_BASE ? { id: canonicalPerson(id) } : { error: `No person #${id}.` }; }
+  const c = [...new Set(peopleByName(s, 5).map((p) => canonicalPerson(p.id)))];
+  if (c.length === 1) return { id: c[0] };
+  return { error: c.length ? `"${s}" could be ${c.map((id) => `${personName(id)} (#person:${id})`).join(', ')}. Which one?` : `No person on file named "${s}".` };
 }
 
 export const peopleTools: ToolDef[] = [
@@ -66,7 +89,7 @@ export const peopleTools: ToolDef[] = [
         const exact = findPersonByEmail(q);
         if (exact) people = [exact];
       }
-      if (people.length === 0) people = peopleSearch(q, limit ?? 3);
+      if (people.length === 0) people = peopleByName(q, limit ?? 3);
       if (people.length === 0) return `No people on file matching "${q}".`;
 
       return people
@@ -204,6 +227,74 @@ export const peopleTools: ToolDef[] = [
         out.push(...dormantLeads.map((p) => `• ${profileLine(p)} (#person:${p.id})`));
       }
       return out.join('\n');
+    },
+  },
+  {
+    definition: {
+      name: 'same_person',
+      description: 'The owner says two or more contacts are one person ("Sam and Sam Lee are the same", "that number is Alex too"). Merges them into one identity; the contact records stay as they are, and the merge can be undone. Owner only. USE WHEN: the owner tells you two records are the same person, or answers yes to one of your people questions. Never on your own guess.',
+      input_schema: {
+        type: 'object' as const,
+        properties: {
+          keep: { type: 'string', description: 'The person to keep: a name or #person:N.' },
+          same_as: { type: 'array', items: { type: 'string' }, description: 'The other record(s) that are this same person: names or #person:N.' },
+        },
+        required: ['keep', 'same_as'],
+      },
+    },
+    handler: async (input, ctx) => {
+      if (!isOwner(ctx)) return NOT_OWNER;
+      const { keep, same_as } = input as { keep: string; same_as: string[] };
+      const k = onePerson(keep);
+      if ('error' in k) return k.error;
+      const from: number[] = [];
+      for (const r of same_as ?? []) { const x = onePerson(r); if ('error' in x) return x.error; if (x.id !== k.id) from.push(x.id); }
+      if (!from.length) return 'Those are already one person.';
+      const id = mergePeople(k.id, from, { by: 'owner', reason: `the owner said ${from.map(personName).join(', ')} ${from.length === 1 ? 'is' : 'are'} ${personName(k.id)}` });
+      return `Done: ${from.map(personName).join(', ')} now count as ${personName(k.id)}. Undo id ${id} (undo_same_person).`;
+    },
+  },
+  {
+    definition: {
+      name: 'undo_same_person',
+      description: 'Undo a merge of two people (from same_person or the merge rules), or list the merges in force when no id is given. Owner only. USE WHEN: the owner says two people you joined are different ("Sam Lee isn\'t Sam"), or asks what you merged.',
+      input_schema: {
+        type: 'object' as const,
+        properties: { merge_id: { type: 'string', description: 'The undo id. Leave out to list recent merges.' } },
+      },
+    },
+    handler: async (input, ctx) => {
+      if (!isOwner(ctx)) return NOT_OWNER;
+      const { merge_id } = input as { merge_id?: string };
+      if (!merge_id?.trim()) {
+        const ms = listMerges(15);
+        return ms.length ? ms.map((m) => `${m.merged} → ${m.kept} (${m.by === 'owner' ? 'you said so' : 'a rule'}, ${m.at.slice(0, 10)}), undo id ${m.id}`).join('\n') : 'No merges.';
+      }
+      try { undoMerge(merge_id.trim()); return 'Undone: they are two people again.'; } catch (err) { return err instanceof Error ? err.message : String(err); }
+    },
+  },
+  {
+    definition: {
+      name: 'people_questions',
+      description: 'The questions the people rules could not settle on their own ("Is Sam the same person as Sam Lee?", "Who is the Alex who sent $40 by Zelle?"), or the owner\'s answer to one. A yes on a "same person" question merges them (undoable). Owner only. USE WHEN: the owner asks what you are unsure about in their contacts, or answers one of these questions.',
+      input_schema: {
+        type: 'object' as const,
+        properties: {
+          answer_id: { type: 'number', description: 'The question number being answered. Leave out to list open questions.' },
+          yes: { type: 'boolean', description: 'The owner\'s answer.' },
+          note: { type: 'string', description: 'Anything else the owner said (e.g. who it really is).' },
+        },
+      },
+    },
+    handler: async (input, ctx) => {
+      if (!isOwner(ctx)) return NOT_OWNER;
+      const { answer_id, yes, note } = input as { answer_id?: number; yes?: boolean; note?: string };
+      if (answer_id == null) {
+        const qs = openAsks(8);
+        return qs.length ? qs.map((q) => `#${q.id} ${q.question}`).join('\n') : 'No open questions about people.';
+      }
+      if (typeof yes !== 'boolean') return 'Need yes or no.';
+      return answerAsk(answer_id, yes, note ?? '');
     },
   },
 ];
