@@ -40,6 +40,11 @@ a cacheable prefix for provider-side prompt caching.
   metrics supersede, commitments/feedback append.
 - **people + emails + phones + interactions** — the CRM/relationship layer.
 - **tasks** — synced to Google Tasks; organic reminders with escalating backoff.
+- **items** (`src/items/`) — the one list: one record per thing (task, website job, call, proposal, email
+  or text loop, self-check, reply owed), written only by `apply.ts#applyCommand` (move rules, an append-only
+  `item_events` log, undo). `mirror.ts` makes items from the old rows every minute (idempotent; the old tables
+  keep the working details and stay readable); `close.ts` makes the old rows follow their item and the item
+  follow its own row (db.ts writers tell `follow-hook.ts`); `open-work.ts` is what every list reads.
 - **memory** — operational key/value state (counters, dated briefs, checkpoints).
 - **messages / imessage_log / async_tasks / work_requests / actions / *_extraction_log** — history,
   passive capture, background work, cross-repo request IDs/status, the spend-gated actions queue,
@@ -53,6 +58,10 @@ a cacheable prefix for provider-side prompt caching.
   conflicts), honoring quiet hours.
 - **brain-pulse.ts / idea-pulse.ts** — twice-daily proactive scans that surface aging
   commitments / pitch grounded ideas.
+- **items** (`src/items/wake.ts`, core start key `items`) — the mirror every minute; every 15 minutes snoozes
+  and check-backs wake, an agreement step closes an item or row that disagrees (closed wins), and other steps
+  run (self-check escalation, stale "Resume this?" asks, the optional closer). Optional `items-ingest` (memory
+  module, `ITEMS_INGEST_LIVE`) matches new record entries to the list every 5 minutes.
 - **Daemons** (launchd KeepAlive, not cron): `meeting-daemon`, `imessage-daemon`,
   `inbox-signal-daemon` — extract structured signal from meetings, texts, and email.
 
