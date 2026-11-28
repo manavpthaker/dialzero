@@ -131,4 +131,7 @@ assert.ok(!ent.neighbors(ent.getEntity('me')!.id).some((n) => n.entity.id === ba
 assert.equal((raw.prepare('SELECT COUNT(*) n FROM entity_aliases WHERE entity_id = ?').get(bakery.id) as { n: number }).n, 0);
 assert.equal((raw.prepare('SELECT entity_id FROM facts WHERE id = ?').get(kept) as { entity_id: number | null }).entity_id, null, 'its other facts are kept, unfiled');
 
+ent.seedEntities({ projectsMd: PROJECTS });
+assert.equal(ent.getEntity('project:example-bakery'), null, 'a forgotten thing is not reseeded from projects.md');
+
 console.log('entities: all passed');

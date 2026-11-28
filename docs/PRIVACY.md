@@ -39,6 +39,6 @@ None of these are in the project's git history, and they're listed in `.gitignor
 ## See and delete what it knows
 
 - Local dashboard: `http://127.0.0.1:4000` (only reachable from your Mac) shows facts, people, tasks and messages, with search.
-- Text it: "what do you know about me?", "forget that", "delete what you know about Sam", "forget that text about the surprise party". It shows what it would delete, with counts (facts, statements, record entries, pages, things), and deletes on your yes. Forgotten record entries are blanked and never copied back. A page or thing is rebuilt nightly from what's left, so also delete its source (the contact, or the line in `projects.md`) if you want it gone for good.
+- Text it: "what do you know about me?", "forget that", "delete what you know about Sam", "forget that text about the surprise party". It shows what it would delete, with counts (facts, statements, record entries, pages, things), and deletes on your yes. Forgotten record entries are blanked and never copied back. A forgotten page or thing stays gone: the nightly rebuild skips its name (table `forgotten`), even though the contact or the line in `projects.md` is still there.
 - Find something: `npm run memory:pack -- "a question"` prints what its memory finds for it.
 - Delete everything: stop the service (`npm run uninstall:service`) and delete the database file.

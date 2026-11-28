@@ -295,7 +295,7 @@ export const MODULES: ModuleSpec[] = [
       { key: 'MEMORY_EMBED_DIR', description: 'Where transformers.js and its models live (default ~/.cache/assistant-embed). Not a dependency of this repo.' },
       { key: 'MEMORY_EMBED_MIN_FREE_PCT', example: '25', description: 'memory:embed waits when less than this much memory is free (one heavy job at a time).' },
       { key: 'STATEMENTS_MODEL', description: 'Model for `npm run memory:statements` (checked facts with a quote). Default OPENAI_MODEL.' },
-      { key: 'CONTEXT_PAGES_ENABLED', example: 'true', featureSwitch: { defaultOn: true }, description: 'false = no nightly rebuild of the person and area pages (what is true now, who owes what, with sources). Pages are read only in your own chat with the assistant.' },
+      { key: 'CONTEXT_PAGES_ENABLED', example: 'true', featureSwitch: { defaultOn: false }, description: 'true = rebuild the person and area pages each night (what is true now, who owes what, with sources), up to CONTEXT_PAGES_NIGHT_USD of AI usage a night. Off by default. Pages are read only in your own chat with the assistant.' },
       { key: 'CONTEXT_PAGES_CRON', example: '20 3 * * *', description: 'When the pages rebuild (only pages whose inputs changed), in your time zone.' },
       { key: 'CONTEXT_PAGES_MODEL', description: 'Model that writes the pages. Default OPENAI_MODEL.' },
       { key: 'CONTEXT_PAGES_NIGHT_USD', example: '1', description: 'Most the nightly rebuild may spend; the rest wait for the next night.' },

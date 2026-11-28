@@ -11,6 +11,7 @@ import db, { deleteFacts, factsForSubject } from '../db.js';
 import { ensureEpisodes, hasTable } from './episodes.js';
 import { removeDocs } from './search.js';
 import { ensureStatements } from './statements.js';
+import { markForgotten } from './forgotten.js';
 
 export interface ForgetAsk { factIds?: number[]; subject?: string; phrase?: string }
 export interface ForgetPlan { factIds: number[]; statementIds: number[]; episodeIds: string[]; episodeRefs: string[]; pageIds: number[]; thingIds: number[]; preview: string[] }
@@ -65,11 +66,15 @@ export function applyForget(p: ForgetPlan): { facts: number; statements: number;
       db.prepare('DELETE FROM episode_people WHERE episode_id = ?').run(id);
     }
     if (pageTable()) for (const id of p.pageIds) {
-      const key = (db.prepare('SELECT key FROM context_pages WHERE id = ?').get(id) as { key: string } | undefined)?.key;
+      const row = db.prepare('SELECT key, title FROM context_pages WHERE id = ?').get(id) as { key: string; title: string } | undefined;
+      const key = row?.key;
+      markForgotten([row?.key, row?.title]);
       if (key && hasTable('context_page_aliases')) db.prepare('DELETE FROM context_page_aliases WHERE page_key = ?').run(key);
       out.pages += db.prepare('DELETE FROM context_pages WHERE id = ?').run(id).changes;
     }
     if (thingTable()) for (const id of p.thingIds) {
+      const t = db.prepare('SELECT key, name FROM entities WHERE id = ?').get(id) as { key: string; name: string } | undefined;
+      markForgotten([t?.key, t?.name]);
       if (hasTable('entity_links')) db.prepare('DELETE FROM entity_links WHERE a = ? OR b = ?').run(id, id);
       if (hasColumn('facts', 'entity_id')) db.prepare('UPDATE facts SET entity_id = NULL WHERE entity_id = ?').run(id);
       if (hasTable('playbooks')) db.prepare('DELETE FROM playbooks WHERE entity_id = ?').run(id);

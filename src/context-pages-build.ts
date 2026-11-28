@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import db, { getMemory, getOpenTasks, getPersonHandles, type Fact, type Person, type Task } from './db.js';
+import { isForgotten } from './memory/forgotten.js';
 import { getProfileConfig, getTimezone } from './config.js';
 import { scheduleCron } from './lib/cron.js';
 import { parseStrEnv } from './lib/env.js';
@@ -432,7 +433,7 @@ export async function buildPages(o: BuildOptions): Promise<BuildReport> {
   const inputs: PageInput[] = [
     ...areas().map((a) => areaInput(a, facts, tasks, nowMs)),
     ...[...groups].sort((a, b) => lastSeen(b).localeCompare(lastSeen(a))).map((g) => personInput(g, forPerson.get(g.key) ?? [], tasks, aliases.namesFor(g), nowMs)),
-  ].filter((i) => !o.only || i.key === o.only);
+  ].filter((i) => (!o.only || i.key === o.only) && !isForgotten(i.key, i.title));
 
   const report: BuildReport = { pages: inputs.length, people: inputs.filter((i) => i.kind === 'person').length, areas: inputs.filter((i) => i.kind === 'area').length, changed: 0, unchanged: 0, modelCalls: 0, withoutModel: 0, partial: 0, failed: 0, estimatedUsd: 0, spentUsd: 0, capUsd, stoppedOnBudget: false, built: [] };
   const complete = o.complete ?? defaultComplete;

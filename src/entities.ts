@@ -27,6 +27,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import db from './db.js';
+import { isForgotten } from './memory/forgotten.js';
 import { getProfileConfig } from './config.js';
 import { areas } from './lib/context-areas.js';
 import { scheduleCron } from './lib/cron.js';
@@ -89,6 +90,7 @@ const NOT_A_PERSON = /\b(inc|llc|ltd|support|team|store|bank|card|company|corp|g
 
 type Extra = { folder?: string | null; status?: string | null; page_key?: string | null; note?: string | null; playbook?: string | null };
 function upsert(kind: EntityKind, key: string, name: string, extra: Extra = {}): number {
+  if (isForgotten(key, name)) return 0; // the owner asked to forget it (src/memory/forgotten.ts)
   db.prepare(`INSERT INTO entities (kind, key, name, folder, status, page_key, note, playbook) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(key) DO UPDATE SET kind = excluded.kind, name = excluded.name, folder = excluded.folder,
       status = COALESCE(excluded.status, entities.status), page_key = COALESCE(excluded.page_key, entities.page_key),
@@ -99,14 +101,14 @@ function upsert(kind: EntityKind, key: string, name: string, extra: Extra = {}):
 
 export function addAlias(entityId: number, alias: string, weight: number): void {
   const a = norm(alias);
-  if (a.length < 2) return;
+  if (!entityId || a.length < 2) return;
   const w = PLAIN.has(a) ? 0 : weight;
   db.prepare('INSERT INTO entity_aliases (alias, entity_id, weight) VALUES (?, ?, ?) ON CONFLICT(alias, entity_id) DO UPDATE SET weight = MAX(weight, excluded.weight)').run(a, entityId, w);
 }
 
 /** Link two things. Learned links (source other than 'seed') survive reseeds. */
 export function link(a: number, b: number, rel: string, source = 'seed', validUntil: string | null = null): void {
-  if (a === b) return;
+  if (!a || !b || a === b) return;
   db.prepare('INSERT INTO entity_links (a, b, rel, source, valid_until) VALUES (?, ?, ?, ?, ?) ON CONFLICT(a, b, rel) DO UPDATE SET valid_until = excluded.valid_until')
     .run(a, b, rel, source, validUntil);
 }

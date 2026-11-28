@@ -220,6 +220,11 @@ try {
     assert.equal(pages.findPageKey('Kitt'), null);
   });
 
+  await check('a forgotten page stays gone after the next rebuild', async () => {
+    await build.buildPages({ mode: 'full', complete: fake, nowMs: NOW });
+    assert.equal(pages.getPage(`person:${kit}`), null);
+  });
+
   console.log(`\n${passed} passed`);
 } finally {
   rmSync(tempRoot, { recursive: true, force: true });
