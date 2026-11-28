@@ -87,7 +87,7 @@ export function confirmRank(f: { source?: string | null; confidence?: number | n
 const AUTOMATED_LOCAL = /^(no-?reply|noreply|do-?not-?reply|donotreply|notifications?|notify|alerts?|updates?|news(letter)?|marketing|orders?|account-?services|billing|invoices?|invoice\+statements|statements?|receipts?|payments?(-noreply)?|support|customer-?service|service|info|hello|team|mailer-daemon|postmaster|bounce[s]?|reply-|dmarc|feedback|accounts?|security|verify|welcome|store\d*|shop|sales)/i;
 const AUTOMATED_DOMAIN = /(^|\.)(eml|em|e|mail|email|emails|mailer|news|marketing|notifications?|bounce|mktomail|hello|info|o|oe\d*|links|click|t)\.|bounce|mktomail|sendgrid|mailchimp|amazonses|bluestatedigital|unsub|leave\./i;
 
-/** A mailbox a system sends from (orders@, noreply@, account-services@hq.bill.com), not a person. */
+/** A mailbox a system sends from (orders@, noreply@, account-services@billing.example.com), not a person. */
 export function isAutomatedEmail(email: string): boolean {
   const e = lc(email).replace(/^<|>$/g, '');
   const [local, domain] = e.split('@');
