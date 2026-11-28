@@ -239,15 +239,15 @@ try {
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM source_block_log WHERE source_id = 'promos@shop.example'").get() as { n: number }).n, 2);
   });
 
-  await check('forget a sender: its rule, strikes, block log and mistakes go (and the block with them)', () => {
+  await check('forget a sender: its name, strikes, block log and mistakes go, but a stopped sender stays stopped', () => {
     const plan = forget.forgetPlan({ phrase: 'promos@shop.example' });
     assert.match(forget.forgetCounts(plan), /learned-rule entr/);
     const done = forget.applyForget(plan);
     assert.ok(done.rules >= 3, `removed ${done.rules}`);
-    assert.equal(db.prepare("SELECT 1 FROM source_rules WHERE source_id = 'promos@shop.example'").get(), undefined);
+    assert.equal((db.prepare("SELECT label FROM source_rules WHERE source_id = 'promos@shop.example'").get() as { label: string | null } | undefined)?.label, null, 'the block is kept without its label');
     assert.equal(db.prepare("SELECT 1 FROM source_block_log WHERE source_id = 'promos@shop.example'").get(), undefined);
     assert.equal(db.prepare("SELECT 1 FROM source_marks WHERE source_id = 'promos@shop.example'").get(), undefined);
-    assert.equal(clear.isBlocked('sender', 'promos@shop.example'), false);
+    assert.equal(clear.isBlocked('sender', 'promos@shop.example'), true, 'forgetting never brings a stopped sender back');
     const p2 = forget.forgetPlan({ phrase: 'gas bill' });
     forget.applyForget(p2);
     assert.ok(!clear.mistakes().some((m) => /gas bill/i.test(m.title)));

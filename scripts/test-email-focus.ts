@@ -330,6 +330,9 @@ await check('forget a sender: their flag rule goes too', async () => {
   const plan = forget.forgetPlan({ phrase: 'robin@roofs.example.test' });
   forget.applyForget(plan);
   assert.equal(ef.senderRule('robin@roofs.example.test'), null);
+  ef.setSenderRule('robin@roofs.example.test', 'block');
+  forget.applyForget(forget.forgetPlan({ phrase: 'robin@roofs.example.test' }));
+  assert.equal(ef.senderRule('robin@roofs.example.test'), 'block', 'a blocked sender stays blocked after forget');
 });
 
 await check('a due date further out shows its date; who wrote is never the raw address', () => {

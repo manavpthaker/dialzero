@@ -203,12 +203,17 @@ export function applyForget(p: ForgetPlan): { facts: number; statements: number;
       const [kind, rest] = [k.slice(0, k.indexOf(':')), k.slice(k.indexOf(':') + 1)];
       if (kind === 'rule' && hasTable('source_rules')) {
         const [type, id] = rest.split('\t');
-        out.rules += db.prepare('DELETE FROM source_rules WHERE source_type = ? AND source_id = ?').run(type, id).changes;
+        // A source the owner stopped stays stopped: forgetting drops its label and history, never the block itself,
+        // or forgetting a sender would bring their items back.
+        const blocked = (db.prepare('SELECT rule FROM source_rules WHERE source_type = ? AND source_id = ?').get(type, id) as { rule: string } | undefined)?.rule === 'blocked';
+        out.rules += blocked
+          ? db.prepare('UPDATE source_rules SET label = NULL, ask_item = NULL WHERE source_type = ? AND source_id = ?').run(type, id).changes
+          : db.prepare('DELETE FROM source_rules WHERE source_type = ? AND source_id = ?').run(type, id).changes;
         if (hasTable('source_marks')) db.prepare('DELETE FROM source_marks WHERE source_type = ? AND source_id = ?').run(type, id);
         if (hasTable('source_block_log')) out.rules += db.prepare('DELETE FROM source_block_log WHERE source_type = ? AND source_id = ?').run(type, id).changes;
       } else if (kind === 'log' && hasTable('source_block_log')) out.rules += db.prepare('DELETE FROM source_block_log WHERE id = ?').run(Number(rest)).changes;
       else if (kind === 'mistake' && hasTable('item_mistakes')) out.rules += db.prepare('DELETE FROM item_mistakes WHERE id = ?').run(Number(rest)).changes;
-      else if (kind === 'sender' && hasTable('email_focus_senders')) out.rules += db.prepare('DELETE FROM email_focus_senders WHERE scope = ?').run(rest).changes;
+      else if (kind === 'sender' && hasTable('email_focus_senders')) out.rules += db.prepare("DELETE FROM email_focus_senders WHERE scope = ? AND rule <> 'block'").run(rest).changes;
     }
   })();
   removeDocs(p.episodeRefs);
