@@ -5,6 +5,10 @@
 //
 // The phone tunnel (errands.ts#checkPhoneLink) and Chrome (lib/chrome-health)
 // already alert on their own and aren't repeated here.
+//
+// Each check is also one standing item on the assistant's own list
+// (src/items/self-alerts.ts): red at the text, closed when it's green. The texts
+// are unchanged; the item is the list entry.
 
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -15,6 +19,7 @@ import dbh, { getMemory, setMemory } from './db.js';
 import { sendInterrupt } from './cos-outbound.js';
 import { todayET } from './lib/time-et.js';
 import { launchdLabelPrefix } from './modules.js';
+import { report as selfAlert } from './items/self-alerts.js';
 import type { Check } from './doctor.js';
 
 const run = promisify(execFile);
@@ -93,6 +98,12 @@ export async function watchdogChecks(): Promise<Check[]> {
   return [...doc, ...live.filter((c): c is Check => !!c), aiCheck()];
 }
 
+/** The check's standing item. The disk is one item: the disk watch's (src/disk-watch.ts) while that runs. */
+const itemCheck = (name: string): string | null => name === 'disk'
+  ? (process.env.DISK_WATCH_ENABLED === 'false' ? 'disk' : null)
+  : `watchdog:${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
+const sayName = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
+
 type Send = (text: string, subject: string) => Promise<void>;
 const defaultSend: Send = async (text, subject) => { await sendInterrupt({ source: 'watchdog', subject, kind: 'reply', text }); };
 
@@ -102,7 +113,9 @@ export async function watchdogTick(send: Send = defaultSend, now = Date.now(), c
   for (const c of checks ?? await watchdogChecks()) {
     const firstKey = `first_${c.name}`;
     const alertKey = `alerted_${c.name}`;
+    const check = itemCheck(c.name);
     if (c.status !== 'warn' && c.status !== 'fail') {
+      if (check) selfAlert({ check, title: '', ok: true, detail: c.detail || 'working again' });
       if (getMemory(GROUP, firstKey)) setMemory(GROUP, firstKey, '');
       if (getMemory(GROUP, alertKey)) {
         setMemory(GROUP, alertKey, '');
@@ -116,6 +129,7 @@ export async function watchdogTick(send: Send = defaultSend, now = Date.now(), c
     if (now - first < PERSIST_MS) continue;
     if (getMemory(GROUP, alertKey) === todayET()) continue; // once a day per problem
     setMemory(GROUP, alertKey, todayET());
+    if (check) selfAlert({ check, title: `${sayName(c.name)} needs attention`, ok: false, detail: `${c.detail}. ${fixFor(c.name) ?? ''}`.trim() });
     const t = `🔧 ${c.name} needs attention: ${c.detail}. ${fixFor(c.name) ?? ''}`.trim();
     await send(t, `watchdog:${c.name}`); sent.push(t);
   }

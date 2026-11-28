@@ -2,12 +2,15 @@
 // git fetch that fails for lack of space leaves a multi-gigabyte temporary pack behind, so the next one makes it
 // worse. Two things stop that: a text as space runs low (once per drop, louder when critical), and clearing packs
 // a dead fetch left behind in the assistant's own checkout. No LLM.
+// The list entry is one standing item (src/items/self-alerts.ts, check `disk`, the owner's fix): opened at the first
+// drop, updated as each whole GB goes, closed once space is back above the re-arm line. The texts are unchanged.
 
 import { readdirSync, rmSync, statfsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getMemory, setMemory } from './db.js';
 import { sendInterrupt } from './cos-outbound.js';
+import { report as selfAlert } from './items/self-alerts.js';
 
 const GROUP = 'disk_watch';
 const EVERY_MS = 10 * 60_000;
@@ -92,6 +95,17 @@ export async function runDiskWatch(deps: DiskDeps = realDeps): Promise<{ level: 
       ? `This Mac has only ${free} free. The assistant will start failing when it runs out, so this needs clearing now (Downloads, old backups, the Trash).`
       : `This Mac is down to ${free} free. Worth clearing some space before it runs out (Downloads, old backups, the Trash).`, level);
     sent = true;
+  }
+  // Its item: red at a drop and at each whole GB after it; green only once it has really recovered.
+  if (level !== 'ok') {
+    const gb = String(Math.floor(freeGb));
+    if (RANK[level] > RANK[last] || getMemory(GROUP, 'item_gb') !== gb) {
+      selfAlert({ check: 'disk', title: 'Free up space on this Mac', ok: false, owners: true, detail: `${freeGb.toFixed(1)} GB free, needs ${LOW_GB()}`, at: new Date(deps.now()).toISOString() });
+      setMemory(GROUP, 'item_gb', gb);
+    }
+  } else if (freeGb >= CLEAR_GB()) {
+    selfAlert({ check: 'disk', title: '', ok: true, detail: `${freeGb.toFixed(1)} GB free`, at: new Date(deps.now()).toISOString() });
+    if (getMemory(GROUP, 'item_gb')) setMemory(GROUP, 'item_gb', '');
   }
   // Keep the worse level until it has really recovered.
   if (RANK[level] > RANK[last] || freeGb >= CLEAR_GB()) setMemory(GROUP, 'level', level);

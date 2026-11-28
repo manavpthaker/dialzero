@@ -11,6 +11,7 @@ import { rebootLine } from './reboot-watch.js';
 import db, { getMemory } from './db.js';
 import { getBotName, getTimezone } from './config.js';
 import { isOwnedOn } from './modules.js';
+import { excuseAlert, report as selfAlert } from './items/self-alerts.js';
 
 export type Check = 'call' | 'browse' | 'signed_in_browse' | 'email_in' | 'morning_checkin' | 'openai' | 'anthropic';
 /** The owner's words for each check. */
@@ -21,6 +22,9 @@ export function checkWords(c: Check): string {
   };
   return words[c] ?? c;
 }
+const PLURAL = new Set<Check>(['call', 'browse', 'signed_in_browse']);
+/** "Phone calls aren't working" / "Email coming in isn't working". */
+const notWorking = (c: Check) => `${checkWords(c)} ${PLURAL.has(c) ? "aren't" : "isn't"} working`;
 const ALL: Check[] = ['call', 'browse', 'signed_in_browse', 'email_in', 'morning_checkin', 'openai', 'anthropic'];
 export interface Health { check: Check; ok: boolean; detail: string; at: string }
 
@@ -44,6 +48,8 @@ export function record(check: Check, ok: boolean, detail = ''): void {
     if (prev && !prev.ok) redSince = (db.prepare('SELECT MIN(at) AS at FROM capability_health WHERE "check" = ? AND ok = 0 AND id > COALESCE((SELECT MAX(id) FROM capability_health WHERE "check" = ? AND ok = 1), 0)').get(check, check) as { at: string | null }).at;
   }
   db.prepare('INSERT INTO capability_health ("check", ok, detail) VALUES (?, ?, ?)').run(check, ok ? 1 : 0, detail.replace(/\s+/g, ' ').slice(0, 300));
+  // One standing item per check on the assistant's own list (src/items/self-alerts.ts), closed when it's green.
+  selfAlert({ check: `cap:${check}`, title: notWorking(check), ok, detail: detail || (ok ? 'the check passed' : 'the daily check failed') });
   if (redSince) {
     // The email watcher was quiet a while before its check turned red ("hasn't checked in for over two hours").
     const since = Date.parse(`${redSince.replace(' ', 'T')}Z`) - (check === 'email_in' ? 2 * 3_600_000 : 0);
@@ -68,8 +74,7 @@ export function reds(now = Date.now()): Health[] {
 
 /** "Phone calls aren't working: OpenAI says the account is out of credits." One line per red check, a reboot first. */
 export function redLines(now = Date.now()): string[] {
-  const plural = new Set<Check>(['call', 'browse', 'signed_in_browse']);
-  const lines = reds(now).map((h) => `${checkWords(h.check)} ${plural.has(h.check) ? "aren't" : "isn't"} working: ${h.detail || 'the daily check failed'}`);
+  const lines = reds(now).map((h) => `${notWorking(h.check)}: ${h.detail || 'the daily check failed'}`);
   const miss = missedMorningCheck(now);
   let boot: string | null = null;
   try { boot = rebootLine(now); } catch { /* no reboot record */ }
@@ -102,7 +107,11 @@ export function missedMorningCheck(now = Date.now()): string | null {
 export function excuse(id: number, why: string, okBy: 'owner'): boolean {
   ensure();
   if (!why.trim() || okBy !== 'owner') return false;
-  return db.prepare('UPDATE capability_health SET excused = ?, excused_by = ? WHERE id = ? AND ok = 0 AND excused IS NULL').run(why.trim().slice(0, 300), okBy, id).changes === 1;
+  const done = db.prepare('UPDATE capability_health SET excused = ?, excused_by = ? WHERE id = ? AND ok = 0 AND excused IS NULL').run(why.trim().slice(0, 300), okBy, id).changes === 1;
+  // Its standing item leaves the owner's list for 24 hours.
+  const row = done ? db.prepare('SELECT "check" AS c FROM capability_health WHERE id = ?').get(id) as { c: string } | undefined : undefined;
+  if (row) excuseAlert(`cap:${row.c}`, why.trim(), 'owner');
+  return done;
 }
 
 /** Excused reds in the last N days, for the green-day report and the morning check-in. */

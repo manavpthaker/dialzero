@@ -1,5 +1,5 @@
 import { scheduleCron } from './lib/cron.js';
-import { getMemory, setMemory, deleteMemory, getRecentMemory, logOutbound } from './db.js';
+import db, { getMemory, setMemory, deleteMemory, getRecentMemory, logOutbound } from './db.js';
 import { openItems } from './jobs.js';
 import { sendMessage, getDefaultRecipient } from './channels/imessage.js';
 import { collectAmbientItems, clearAmbient, saveDetails, trimToLines } from './cos-outbound.js';
@@ -141,6 +141,12 @@ export function withHealth(text: string | null, lines: string[]): string | null 
   return trimToLines(text ? `${head}\n\n${text}` : head, CHECKIN_MAX_CHARS);
 }
 
+/** A capability check's standing item (key assistant:cap:<check>). */
+function capAlert(key: string): boolean {
+  const id = key.startsWith('item:') ? key.slice(5) : '';
+  try { return /^assistant:cap:/.test((db.prepare('SELECT idempotency_key FROM items WHERE id = ?').get(id) as { idempotency_key: string } | undefined)?.idempotency_key ?? ''); } catch { return false; }
+}
+
 async function noteCheckin(slot: CheckinSlot, ok: boolean, detail = ''): Promise<void> {
   if (slot !== 'morning') return;
   try { (await import('./capability-health.js')).recordMorningCheckin(ok, detail); } catch { /* table */ }
@@ -149,12 +155,16 @@ async function noteCheckin(slot: CheckinSlot, ok: boolean, detail = ''): Promise
 /**
  * One line per job still open (src/jobs.ts), so nothing they asked for goes
  * quiet: waiting-on-you first, then what's being worked on. An errand waiting
- * on them is already staged as a decision, so it's skipped here.
+ * on them is already staged as a decision, so it's skipped here. The
+ * assistant's own self-checks (src/items/self-alerts.ts) show only when they
+ * need the owner, and in the morning a capability check's red line already
+ * leads the check-in, so its item isn't said twice.
  */
-function openErrandLines(): string[] {
+export function openErrandLines(slot?: CheckinSlot): string[] {
   try {
     return openItems()
       .filter((i) => !(i.key.startsWith('errand:') && i.status === 'waiting_on_you'))
+      .filter((i) => i.kind !== 'alert' || (i.status === 'waiting_on_you' && !(slot === 'morning' && capAlert(i.key))))
       .slice(0, 5)
       .map((i) => `${i.status === 'waiting_on_you' ? '⏳' : i.status === 'watching' ? '👀' : '🔧'} ${i.line}`);
   } catch {
@@ -169,7 +179,7 @@ export async function runCheckin(slot: CheckinSlot, deps: CheckinDeps = defaultD
   const sectionRows = collectSections();
   const sections = sectionRows.map((r) => r.section);
   const ambientItems = collectAmbientItems();
-  const ambient = [...ambientItems.map((i) => i.line), ...openErrandLines()];
+  const ambient = [...ambientItems.map((i) => i.line), ...openErrandLines(slot)];
   const health = slot === 'morning' && deps.health ? await deps.health() : [];
   if (!sections.length && !ambient.length && !health.length) {
     console.log(`[checkin] ${slot}: nothing staged, staying quiet`);
@@ -183,7 +193,7 @@ export async function runCheckin(slot: CheckinSlot, deps: CheckinDeps = defaultD
     ambientItems.some((i) => !i.detail)
       ? `### Queued one-liners\n${ambientItems.filter((i) => !i.detail).map((i) => `- ${i.line}`).join('\n')}`
       : '',
-    openErrandLines().length ? `### Jobs in progress (waiting on them first)\n${openErrandLines().map((l) => `- ${l}`).join('\n')}` : '',
+    openErrandLines(slot).length ? `### Jobs in progress (waiting on them first)\n${openErrandLines(slot).map((l) => `- ${l}`).join('\n')}` : '',
   ].filter(Boolean).join('\n\n');
 
   let text: string | null = null;

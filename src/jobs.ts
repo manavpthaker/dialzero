@@ -169,6 +169,8 @@ export interface OpenItem {
   line: string;           // plain words, no numbers or ids
   ask?: string;
   since: string;
+  /** An item with no old row: its kind (alert, reply_owed, source_ask…). */
+  kind?: string;
 }
 
 function ago(iso: string): string {
@@ -225,7 +227,7 @@ export function registerItemKind(kind: string, h: NativeHooks): void { nativeHoo
 function nativeItem(it: ItemRow): OpenItem {
   const status: ItemStatus = it.state === 'needs_you' ? 'waiting_on_you' : it.state === 'working' ? 'working' : 'watching';
   const line = nativeHooks[it.kind]?.line?.(it) ?? (status === 'waiting_on_you' ? `${it.title} Waiting on you.` : it.title);
-  return { key: `item:${it.id}`, title: it.title, status, line, ...(status === 'waiting_on_you' ? { ask: it.title } : {}), since: it.updated_at };
+  return { key: `item:${it.id}`, title: it.title, status, line, ...(status === 'waiting_on_you' ? { ask: it.title } : {}), since: it.updated_at, kind: it.kind };
 }
 
 /**
