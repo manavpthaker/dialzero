@@ -25,6 +25,7 @@ import { withLlmContext } from './lib/llm-context.js';
 import { getTimezone, ownerRef } from './config.js';
 import { tzAbbrev } from './lib/time.js';
 import { resolveUser } from './user-resolver.js';
+import { isBlocked, noteBlocked } from './items/clear.js';
 
 const MEM = 'text-loops';
 const KIND = 'text_loop';
@@ -175,6 +176,10 @@ async function pass(opts: { dryRun?: boolean; sinceDays?: number }): Promise<Pas
     const group = !chatId.startsWith('+') && !chatId.includes('@');
     const chatName = context.find((r) => r.chat_name)?.chat_name ?? null;
     const label = group ? (chatName ?? 'a group chat') : nameFor(chatId, chatName);
+    // A thread the owner said to stop making these from (src/items/clear.ts): no new loops from it, each one logged.
+    // With nothing open there to settle, it isn't read at all.
+    const blocked = isBlocked('chat', chatId);
+    if (blocked && !stillOpen.length) { if (!opts.dryRun) noteBlocked('chat', chatId, `new texts with ${label}: not read for new loops`); continue; }
     out.chats++;
     const reply = await deps.extract(loopPrompt(label, group, context, stillOpen.map((o) => ({ id: o.job.id, kind: o.spec.loop, summary: o.job.title })), now));
     const json = extractFirstJson(reply, '{', '}');
@@ -192,6 +197,7 @@ async function pass(opts: { dryRun?: boolean; sinceDays?: number }): Promise<Pas
       if (!l?.summary?.trim() || !['owe_reply', 'i_promised', 'waiting_on_them', 'plan'].includes(l.kind)) continue;
       if ((l.confidence ?? 1) < 0.6) continue;
       const who = tidy(l.who || label);
+      if (blocked) { if (!opts.dryRun) noteBlocked('chat', chatId, `${l.kind}: ${tidy(l.summary)}`); continue; }
       out.proposed.push({ chat: label, loop: { ...l, who } });
       if (opts.dryRun) continue;
       const title = TITLES[l.kind](who, tidy(l.summary)).slice(0, 160);

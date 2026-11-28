@@ -30,7 +30,11 @@ export type Command =
   | (Base & { type: 'set_check_back'; item: string; when: string | null })
   /** The person an item is with. A rule only fills an empty one (or repairs a bare id, the owner, a business); the
    *  owner's own pick is never changed by a rule. */
-  | (Base & { type: 'set_counterparty'; item: string; entity: string | null; repair?: boolean });
+  | (Base & { type: 'set_counterparty'; item: string; entity: string | null; repair?: boolean })
+  /** The owner's reason for a clear they just made (src/items/clear.ts): set on that SAME close event, never a second
+   *  close. Only the owner, only a cleared close that is still the item's latest move, only within UNDO_DAYS. `to`
+   *  moves it between done and dropped (did it vs the rest); `data` is merged into the close event's data. */
+  | (Base & { type: 'clear_reason'; item: string; to: 'done' | 'dropped'; data: Record<string, unknown> });
 
 export interface Applied { changed: boolean; item?: string; why?: string }
 
@@ -48,6 +52,8 @@ export function moveAllowed(from: ItemState | null, to: ItemState, by: By, o: { 
   if (o.follows && CLOSED_STATES.includes(to) && from && OPEN_STATES.includes(from)) return null;
   // Its task was snoozed on its row: the open item snoozes with it.
   if (o.follows && to === 'snoozed' && from && OPEN_STATES.includes(from)) return null;
+  // A source the owner said to stop (src/items/clear.ts): a new item from it closes at once, by their standing rule.
+  if (to === 'dropped' && by === 'rule' && o.source === 'source-block' && from && OPEN_STATES.includes(from)) return null;
   if (from && !OPEN_STATES.includes(from) && to !== 'needs_you') return `${from} is closed; only a reopen (to needs_you) moves it`;
   if (to === 'working' && by !== 'assistant') return 'only running work (the assistant) makes an item working';
   if (to === 'done' && by === 'assistant' && !o.evidence) return 'the assistant closes an item only with evidence';
@@ -202,6 +208,19 @@ function applyInTx(c: Command): Applied {
         if (pid != null && c.by !== 'owner' && safeBusiness(pid)) return { changed: false, item: it.id, why: 'a business is never the person an item is with' };
         db.prepare('UPDATE items SET counterparty_entity_id = ?, updated_at = ? WHERE id = ?').run(c.entity, now, it.id);
         event(it.id, 'counterparty', c, { from: it.counterparty_entity_id, to: c.entity });
+        return { changed: true, item: it.id };
+      }
+      case 'clear_reason': {
+        if (c.by !== 'owner') return { changed: false, item: it.id, why: 'only the owner gives a reason' };
+        if (it.state !== 'done' && it.state !== 'dropped') return { changed: false, item: it.id, why: `it is ${it.state}, not cleared` };
+        const last = db.prepare("SELECT seq, data, at FROM item_events WHERE item_id = ? AND type = 'state' ORDER BY seq DESC LIMIT 1").get(it.id) as { seq: number; data: string | null; at: string } | undefined;
+        let d: Record<string, unknown> = {};
+        try { d = last?.data ? JSON.parse(last.data) as Record<string, unknown> : {}; } catch { d = {}; }
+        if (!last || !d.cleared || d.to !== it.state) return { changed: false, item: it.id, why: 'its last move was not a clear' };
+        if (Date.parse(now) - Date.parse(last.at) > UNDO_DAYS * 86_400_000) return { changed: false, item: it.id, why: `more than ${UNDO_DAYS} days ago` };
+        db.prepare('UPDATE item_events SET data = ?, reason = ? WHERE seq = ?').run(JSON.stringify({ ...d, ...c.data, to: c.to }), c.reason.slice(0, 500), last.seq);
+        if (it.state !== c.to) db.prepare('UPDATE items SET state = ?, updated_at = ? WHERE id = ?').run(c.to, now, it.id);
+        event(it.id, 'clear_reason', c, { close_seq: last.seq, from: it.state, to: c.to, reason_before: d.reason ?? null, ...c.data });
         return { changed: true, item: it.id };
       }
       case 'undo_close': {

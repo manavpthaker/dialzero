@@ -6,10 +6,13 @@
 //   - a row joining an item that is already there is added as evidence; an OPEN row joining a CLOSED item is its own
 //     new item instead (new work never reopens what was closed);
 //   - the mirror never changes an existing item's state: after creation, moves come only through the one close
-//     (src/items/close.ts) and the row hooks in db.ts.
-// Every command's source key comes from the rows, so a rerun changes nothing. Old tables are read, never written.
+//     (src/items/close.ts) and the row hooks in db.ts;
+//   - a new item from a source the owner said to stop is dropped right after it is made (src/items/clear.ts), logged.
+// Every command's source key comes from the rows, so a rerun changes nothing. Old tables are read, never written (a
+// blocked source's new row closes with its item, through close.ts).
 import db, { getMemory, setMemory } from '../db.js';
 import { applyCommand } from './apply.js';
+import { blockIfStopped } from './clear.js';
 import { ensureItems, itemByKey, itemForRef, isOpenState, type ActionKind, type ItemState, type Owner } from './store.js';
 
 type Ref = string;
@@ -143,6 +146,8 @@ function makeItem(members: Node[], apply: (c: Parameters<typeof applyCommand>[0]
     if (apply({ type: 'add_evidence', item: item.id, ref: m.ref, role: isOpenState(m.state) ? 'update' : 'closure', by: 'rule', reason: `from ${m.ref}`, source: 'mirror', sourceKey: `evidence:${key}:${m.ref}` }).changed) out.evidence++;
   }
   if (isOpenState(state)) apply({ type: 'add_duty', item: item.id, kind: 'primary', label: item.title.slice(0, 120), slots: { proof: proofFor(root) }, by: 'rule', reason: 'every open item has a primary duty', source: 'mirror', sourceKey: `duty:${key}` });
+  // A new row from a source the owner said to stop (src/items/clear.ts): its item closes at once, logged, never silently.
+  if (made.changed && isOpenState(state)) blockIfStopped(item.id);
 }
 
 /** The mirror's counts for `npm run items:mirror`: rows waiting, items by state. */

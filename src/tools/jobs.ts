@@ -5,6 +5,7 @@ import type { ToolDef, ToolContext } from './index.js';
 import { getOwner } from '../config.js';
 import { describeOpenItems, describeItem, stopItem, answerItem, changeItem, doneItem, undoItem } from '../jobs.js';
 import { ownerWordsFor } from '../lib/redact.js';
+import { clearByText, learnedRulesText } from '../items/clear.js';
 
 const isOwner = (c?: ToolContext) => !!c?.userId && c.userId === getOwner().id;
 
@@ -100,6 +101,38 @@ export const jobTools: ToolDef[] = [
     handler: async (input, context) => {
       if (!isOwner(context)) return 'Only the owner can undo.';
       return undoItem(String(input.which ?? ''));
+    },
+  },
+  {
+    definition: {
+      name: 'clear_item',
+      description: 'Take something off the owner\'s list with their reason, so you learn what not to make. USE WHEN they say "clear X", "that\'s not mine", "that one was wrong", "not needed", "I did it", including right after a clear ("that was spam" = not_mine for the one just cleared). "which" = their words for it (blank: the only open thing, or the one just cleared when they only give a reason). "reason": did_it (they did it: closes as done), not_needed, not_mine (not theirs to do, e.g. junk mail or someone else\'s thing), wrong (you got it wrong); leave it out if they gave none. The work under it stops. Reply with the one line it returns, and ask its follow-up question if it gives one.',
+      input_schema: {
+        type: 'object' as const,
+        properties: {
+          which: { type: 'string', description: 'Their words for it, e.g. "the newsletter one". Blank for the only open thing, or for the one just cleared.' },
+          reason: { type: 'string', enum: ['did_it', 'not_needed', 'not_mine', 'wrong'], description: 'Why it goes, in their words mapped to one of these. Leave out if they gave none.' },
+        },
+      },
+    },
+    handler: async (input, context) => {
+      if (!isOwner(context)) return 'Only the owner can clear things from their list.';
+      const i = input as { which?: string; reason?: string };
+      return clearByText(String(i.which ?? ''), i.reason ? String(i.reason) : null);
+    },
+  },
+  {
+    definition: {
+      name: 'learned_rules',
+      description: 'The sources the owner told you to stop making things from (after three "not mine" or "wrong" clears they said stop), with how many each has blocked, and the latest things they called wrong. USE WHEN they ask "what have you learned", "what did I block", "why didn\'t X show up", or say "turn <source> back on" / "start making those again" (then pass turn_on = their words for the source).',
+      input_schema: {
+        type: 'object' as const,
+        properties: { turn_on: { type: 'string', description: 'Their words for a stopped source to turn back on, e.g. "the newsletter sender". Blank to list.' } },
+      },
+    },
+    handler: async (input, context) => {
+      if (!isOwner(context)) return 'Only the owner can see or change what was learned.';
+      return learnedRulesText(String((input as { turn_on?: string }).turn_on ?? ''));
     },
   },
 ];

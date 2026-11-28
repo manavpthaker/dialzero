@@ -13,6 +13,8 @@
 //   items        an item whose title, duties or history carry the words, or that is with a forgotten person, keeps its
 //                state but loses its words (title "(forgotten)", reasons and labels blanked, the person cleared), so the
 //                list never rebuilds it; evidence pointing at a forgotten record entry goes (src/items/store.ts)
+//   rules        learned rules that name the words (src/items/clear.ts): a stopped source and its strikes, the block
+//                log's lines, the own-mistakes rows; and the strikes and mistakes of the items forgotten above
 // First a preview with counts per store; nothing changes until the owner confirms.
 import db, { deleteFacts, factsForSubject } from '../db.js';
 import { ensureEpisodes, hasTable } from './episodes.js';
@@ -21,7 +23,7 @@ import { ensureStatements } from './statements.js';
 import { markForgotten } from './forgotten.js';
 
 export interface ForgetAsk { factIds?: number[]; subject?: string; phrase?: string }
-export interface ForgetPlan { factIds: number[]; statementIds: number[]; episodeIds: string[]; episodeRefs: string[]; pageIds: number[]; thingIds: number[]; identityKeys: string[]; itemIds?: string[]; preview: string[] }
+export interface ForgetPlan { factIds: number[]; statementIds: number[]; episodeIds: string[]; episodeRefs: string[]; pageIds: number[]; thingIds: number[]; identityKeys: string[]; itemIds?: string[]; ruleKeys?: string[]; preview: string[] }
 
 const MIN_PHRASE = 3;
 const pageTable = () => hasTable('context_pages');
@@ -68,12 +70,24 @@ export function forgetPlan(ask: ForgetAsk): ForgetPlan {
   const thingIds = subject && thingTable() ? (db.prepare('SELECT id FROM entities WHERE name = ? COLLATE NOCASE').all(subject) as Array<{ id: number }>).map((r) => r.id) : [];
   const idKeys = identityKeys(subject, phrase);
   const itemIds = itemsFor(subject, phrase, idKeys);
+  const ruleKeys = rulesFor(subject, phrase);
   const preview = [
     ...idKeys.filter((k) => k.startsWith('node:')).map((k) => `person or company record ${k.slice(5)}`),
     ...facts.slice(0, 15).map((f) => `fact #${f.id} ${f.subject} ${f.predicate}: ${f.object}`),
     ...eps.slice(0, 10).map((e) => `record ${e.source_ref}: ${e.head}`),
   ];
-  return { factIds, statementIds: [...statementIds], episodeIds, episodeRefs: eps.map((e) => e.source_ref), pageIds, thingIds, identityKeys: idKeys, itemIds, preview };
+  return { factIds, statementIds: [...statementIds], episodeIds, episodeRefs: eps.map((e) => e.source_ref), pageIds, thingIds, identityKeys: idKeys, itemIds, ruleKeys, preview };
+}
+
+/** Learned-rule rows that name the words: 'rule:<type>\t<id>' (a source rule), 'log:<id>' (a block-log line), 'mistake:<id>'. */
+function rulesFor(subject: string, phrase: string): string[] {
+  const out = new Set<string>();
+  for (const w of [subject, phrase].filter((x) => x.length >= MIN_PHRASE)) {
+    if (hasTable('source_rules')) for (const r of db.prepare('SELECT source_type, source_id FROM source_rules WHERE instr(lower(COALESCE(label, \'\')), lower(?)) > 0 OR instr(lower(source_id), lower(?)) > 0').all(w, w) as Array<{ source_type: string; source_id: string }>) out.add(`rule:${r.source_type}\t${r.source_id}`);
+    if (hasTable('source_block_log')) for (const r of db.prepare('SELECT id FROM source_block_log WHERE instr(lower(what), lower(?)) > 0 OR instr(lower(source_id), lower(?)) > 0').all(w, w) as Array<{ id: number }>) out.add(`log:${r.id}`);
+    if (hasTable('item_mistakes')) for (const r of db.prepare('SELECT id FROM item_mistakes WHERE instr(lower(title), lower(?)) > 0 OR instr(lower(COALESCE(source_id, \'\')), lower(?)) > 0').all(w, w) as Array<{ id: number }>) out.add(`mistake:${r.id}`);
+  }
+  return [...out];
 }
 
 /** Items that carry the words (title, duty, history) or are with a person record being forgotten. */
@@ -90,15 +104,15 @@ function itemsFor(subject: string, phrase: string, idKeys: string[]): string[] {
 }
 
 export function forgetCounts(p: ForgetPlan): string {
-  const parts: Array<[number, string, string]> = [[p.factIds.length, 'fact', 'facts'], [p.statementIds.length, 'statement', 'statements'], [p.episodeIds.length, 'record entry', 'record entries'], [p.pageIds.length, 'page', 'pages'], [p.thingIds.length, 'thing', 'things'], [(p.identityKeys ?? []).filter((k) => !k.startsWith('opens:')).length, 'people entry', 'people entries'], [(p.itemIds ?? []).length, 'list item', 'list items']];
+  const parts: Array<[number, string, string]> = [[p.factIds.length, 'fact', 'facts'], [p.statementIds.length, 'statement', 'statements'], [p.episodeIds.length, 'record entry', 'record entries'], [p.pageIds.length, 'page', 'pages'], [p.thingIds.length, 'thing', 'things'], [(p.identityKeys ?? []).filter((k) => !k.startsWith('opens:')).length, 'people entry', 'people entries'], [(p.itemIds ?? []).length, 'list item', 'list items'], [(p.ruleKeys ?? []).length, 'learned-rule entry', 'learned-rule entries']];
   const out = parts.filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
   return out.length ? out.join(', ') : 'nothing';
 }
 
 /** Forget what the plan lists. Returns the counts actually removed. */
-export function applyForget(p: ForgetPlan): { facts: number; statements: number; record: number; pages: number; things: number; people: number; items: number } {
+export function applyForget(p: ForgetPlan): { facts: number; statements: number; record: number; pages: number; things: number; people: number; items: number; rules: number } {
   ensureEpisodes(); ensureStatements();
-  const out = { facts: 0, statements: 0, record: 0, pages: 0, things: 0, people: 0, items: 0 };
+  const out = { facts: 0, statements: 0, record: 0, pages: 0, things: 0, people: 0, items: 0, rules: 0 };
   out.facts = deleteFacts(p.factIds);
   removeDocs(p.factIds.map((id) => `facts:${id}`));
   db.transaction(() => {
@@ -161,6 +175,21 @@ export function applyForget(p: ForgetPlan): { facts: number; statements: number;
       // Evidence that points at a forgotten record entry goes with it.
       for (const id of p.episodeIds) db.prepare('DELETE FROM item_evidence WHERE episode_id = ?').run(id);
       for (const ref of p.episodeRefs) db.prepare("DELETE FROM item_evidence WHERE ref = ? AND role <> 'origin'").run(ref);
+      // A forgotten item's strike and mistake row go with its words.
+      for (const id of p.itemIds ?? []) {
+        if (hasTable('source_marks')) db.prepare('DELETE FROM source_marks WHERE item_id = ?').run(id);
+        if (hasTable('item_mistakes')) db.prepare('DELETE FROM item_mistakes WHERE item_id = ?').run(id);
+      }
+    }
+    for (const k of p.ruleKeys ?? []) {
+      const [kind, rest] = [k.slice(0, k.indexOf(':')), k.slice(k.indexOf(':') + 1)];
+      if (kind === 'rule' && hasTable('source_rules')) {
+        const [type, id] = rest.split('\t');
+        out.rules += db.prepare('DELETE FROM source_rules WHERE source_type = ? AND source_id = ?').run(type, id).changes;
+        if (hasTable('source_marks')) db.prepare('DELETE FROM source_marks WHERE source_type = ? AND source_id = ?').run(type, id);
+        if (hasTable('source_block_log')) out.rules += db.prepare('DELETE FROM source_block_log WHERE source_type = ? AND source_id = ?').run(type, id).changes;
+      } else if (kind === 'log' && hasTable('source_block_log')) out.rules += db.prepare('DELETE FROM source_block_log WHERE id = ?').run(Number(rest)).changes;
+      else if (kind === 'mistake' && hasTable('item_mistakes')) out.rules += db.prepare('DELETE FROM item_mistakes WHERE id = ?').run(Number(rest)).changes;
     }
   })();
   removeDocs(p.episodeRefs);
