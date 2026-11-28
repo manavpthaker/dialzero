@@ -21,7 +21,8 @@ import {
   type Action,
 } from './db.js';
 import { isBrowserConnected } from './browser-bridge.js';
-import { withBrowserLock } from './lib/browser-lock.js';
+import { withBrowserLock, browserLockHolder } from './lib/browser-lock.js';
+import { isUrgent, todayAtFromText, urgentLine, webManualRoute } from './lib/urgent.js';
 import type { createCalendarEventRaw } from './tools/calendar.js';
 import { parseNumEnv } from './lib/env.js';
 import { todayET } from './lib/time-et.js';
@@ -365,7 +366,17 @@ export async function runBrowserSubAgent(
   } = {},
 ): Promise<string | null> {
   const d = deps;
+  // An urgent job (due today within hours) that waits on the browser for more than a minute
+  // tells the owner, with the manual route: urgent work never waits silently.
+  const due = todayAtFromText(prompt);
+  let acquired = false;
+  const waitTimer = due && isUrgent(due) && browserLockHolder() ? setTimeout(() => {
+    if (acquired) return;
+    void d.notify(`${urgentLine(due)} The browser is busy with another job (${browserLockHolder() ?? 'another run'}), so this is waiting its turn. ${webManualRoute(prompt)}`, `web-lock:${label}`).catch(() => {});
+  }, 60_000) : null;
+  waitTimer?.unref?.();
   const out = await d.withLock(label, async () => {
+    acquired = true; if (waitTimer) clearTimeout(waitTimer);
     // Inside the lock: only the run that actually holds the browser is "active". A run stopped while it waited for
     // the lock never starts.
     runLive = hooks.live ?? (() => true);

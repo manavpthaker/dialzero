@@ -18,6 +18,7 @@ const opener = await import('../src/lib/call-opener.js');
 const { ReplyGate, endsTurn, isPresenceCheck } = await import('../src/lib/reply-gate.js');
 const { classifyLine, CallStage } = await import('../src/lib/call-stage.js');
 const phone = await import('../src/phone.js');
+const { getBotName } = await import('../src/config.js');
 const db = await import('../src/db.js');
 const errands = await import('../src/errands.js');
 const canary = await import('../src/canary.js');
@@ -74,6 +75,53 @@ try {
     assert.equal(await phone.openerFor('x', '+17325550100'), undefined);
     opener.setAskWriter(null);
     assert.equal(await phone.openerFor('x', '+17325550100'), undefined, 'isolated tests never call a model');
+  });
+
+  await check("the owner's rule for a kind of call drops the introduction", async () => {
+    const prefs = [
+      'HOW THE OWNER LIKES THINGS DONE (follow these; don\'t ask about anything they already answer):',
+      '- rental and leasing calls: Don\'t introduce yourself as an assistant or explain who it\'s for. Open by asking what\'s available.',
+      '- store inventory calls: Ask the stock question directly. Do not identify yourself as an assistant or AI unless the store requires it.',
+      '- transcripts: transcripts, not audio',
+      '- cancellations: always turn down offers to stay',
+    ].join('\n');
+    const rules = opener.noIntroRules(prefs);
+    assert.equal(rules.length, 2, 'only the rules about introductions');
+    assert.match(rules[0], /^- rental and leasing calls/);
+    assert.deepEqual(opener.noIntroRules(''), []);
+
+    assert.equal(opener.openerLine('Sam', 'Alex Rivera', 'Do you have a rental available to see this week?', { noIntro: true }), 'Hi, do you have a rental available to see this week?');
+    assert.equal(opener.openerLine('Sam', 'Alex Rivera', 'I wanted to check, is the unit still open?', { noIntro: true }), 'Hi, I wanted to check, is the unit still open?');
+    assert.equal(opener.openerLine('Sam', 'Alex Rivera', 'Do you have a rental available?', { noIntro: true, notice: true }), "Hi, I'm calling on a recorded line. Do you have a rental available?", 'the recording notice stays where it is needed');
+    assert.match(opener.openerLine('Sam', 'Alex Rivera', 'Do you have a rental available?', { noIntro: true, ai: true }), /AI assistant/, 'PHONE_OPENER_AI keeps the introduction');
+
+    // The writer is shown the rules and marks the question; unmarked, or with no rules, the intro stays.
+    let shown: string[] | undefined;
+    opener.setAskWriter(async (_g: string, r?: string[]) => { shown = r; return 'NOINTRO Do you have a rental available to see this week?'; });
+    assert.deepEqual(await opener.writeOpener('rental viewing times', rules), { ask: 'Do you have a rental available to see this week?', noIntro: true });
+    assert.equal(shown?.length, 2);
+    assert.deepEqual(await opener.writeOpener('rental viewing times', []), { ask: 'Do you have a rental available to see this week?', noIntro: false }, 'a mark with no rule behind it changes nothing');
+    assert.equal(await opener.writeOpenerAsk('x'), 'Do you have a rental available to see this week?');
+    opener.setAskWriter(async () => 'Do you have a table for four tomorrow at 7?');
+    assert.deepEqual(await opener.writeOpener('book a table', rules), { ask: 'Do you have a table for four tomorrow at 7?', noIntro: false }, 'a call the rules are not about keeps the introduction');
+    opener.setAskWriter(null);
+
+    assert.ok(opener.saidOpener('Hi, do you have a rental available to see', 'Hi, do you have a rental available to see this week?'), 'cut off by them still counts');
+    assert.ok(!opener.saidOpener('Sure.', 'Hi, do you have a rental available to see this week?'));
+    assert.ok(!opener.saidOpener('Thanks!', 'Hi, do you have a rental available to see this week?'));
+
+    // On the call: the plain line word for word, then never an introduction unless they ask.
+    const line = 'Hi, do you have a rental available to see this week?';
+    const base = { kind: 'errand' as const, actionId: 1, to: '+12025550188', name: 'Example Rentals', personId: null, goal: 'Get viewing times', context: '', keepTranscript: false, errandId: 9, opener: line };
+    const first = phone.errandSessionConfig(base).instructions;
+    assert.match(first, /exactly this, word for word, and nothing more: "Hi, do you have a rental available to see this week\?"/);
+    assert.match(first, /who is calling, or whether you are a real person, a robot, an AI or a recording, say plainly, right away: "I'm an AI assistant\./, 'asked, it still says it is an AI');
+    const after = phone.errandSessionConfig(base, { introduced: true }).instructions;
+    assert.match(after, /ALREADY said your opening line.*Do not introduce yourself.*unless they ask who is calling/s);
+    assert.doesNotMatch(after, /ALREADY introduced yourself/);
+    const usual = phone.errandSessionConfig({ ...base, opener: `Hi, this is ${getBotName()}, Alex Rivera's assistant. Do you sell gates?` }, { introduced: true }).instructions;
+    assert.match(usual, /ALREADY introduced yourself/);
+    assert.match(phone.voicemailRule(), /who you are/, 'a voicemail still says who is calling');
   });
 
   await check('session: the written opener word for word; AI said plainly when asked; no keypad when the code works menus', () => {

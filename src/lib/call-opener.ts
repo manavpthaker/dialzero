@@ -36,6 +36,12 @@ export interface OpenerOptions {
   ai?: boolean;
   /** Add "on a recorded line" (see needsRecordingNotice). */
   notice?: boolean;
+  /**
+   * No "this is <assistant>, <owner>'s assistant": the owner's standing rule for this kind of
+   * call (noIntroRules). The recording notice is still said where it's needed, and
+   * PHONE_OPENER_AI keeps the intro.
+   */
+  noIntro?: boolean;
 }
 
 /** Who the assistant is, as said in the opener: "Hi, this is Sam, Alex Rivera's assistant." */
@@ -43,9 +49,36 @@ export function whoLine(bot: string, full: string, o: OpenerOptions = {}): strin
   return `Hi, this is ${bot}, ${full}'s ${o.ai ? 'AI ' : ''}assistant${o.notice ? ', on a recorded line' : ''}.`;
 }
 
-/** The whole opener: who, then the short question. */
+/** The whole opener: who, then the short question. With noIntro, the question alone. */
 export function openerLine(bot: string, full: string, ask: string, o: OpenerOptions = {}): string {
+  if (o.noIntro && !o.ai) {
+    if (o.notice) return `Hi, I'm calling on a recorded line. ${ask}`;
+    return `Hi, ${/^I\b/.test(ask) ? ask : ask.charAt(0).toLowerCase() + ask.slice(1)}`;
+  }
   return `${whoLine(bot, full, o)} ${ask}`;
+}
+
+/**
+ * The owner's standing rules that say not to introduce the assistant on some kind of call
+ * ("store calls: don't introduce yourself as an assistant"). The call's brief carries them,
+ * but the opener is written here and said word for word, so without this every such call
+ * still opened "Hi, this is <assistant>, <owner>'s assistant." and people hung up on it.
+ * `prefs` is preferencesFor()'s block; this keeps its "- topic: rule" lines about introductions.
+ */
+export function noIntroRules(prefs: string): string[] {
+  return (prefs ?? '').split('\n')
+    .filter((l) => l.startsWith('- '))
+    .filter((l) => /\b(don'?t|do not|never|no|without)\b[^.;]{0,60}\b(introduc\w*|intro|identify\w*|say who)\b/i.test(l))
+    .map((l) => l.slice(0, 400));
+}
+
+/** The assistant said the written opener (or most of it, if they cut in): at least 60% of its words. */
+export function saidOpener(said: string, opener: string): boolean {
+  const words = (t: string) => t.toLowerCase().replace(/[^a-z0-9' ]/g, ' ').split(/\s+/).filter((w) => w.length > 2);
+  const want = words(opener);
+  if (want.length < 3) return false;
+  const got = new Set(words(said));
+  return want.filter((w) => got.has(w)).length / want.length >= 0.6;
 }
 
 const MAX_ASK_WORDS = 12;
@@ -77,9 +110,14 @@ GOAL: Ask the current wait time for a family of three walking in → How long is
 GOAL: Register the family for the Halloween event → Could you help me sign up for the Halloween event?
 Reply with the question only.`;
 
-type AskWriter = (goal: string) => Promise<string | null>;
+const NO_INTRO_RULES = (rules: string[]) => `
+THE OWNER'S RULES ABOUT INTRODUCTIONS (each one is for one kind of call):
+${rules.join('\n')}
+If one of these rules is for the kind of call this goal describes and says not to introduce the assistant, reply with NOINTRO, a space, then the question. If none of them is about this kind of call, reply with the question only.`;
 
-const defaultWriter: AskWriter = async (goal) => {
+type AskWriter = (goal: string, introRules?: string[]) => Promise<string | null>;
+
+const defaultWriter: AskWriter = async (goal, introRules = []) => {
   // Isolated test runs never call a model unless they stub one in.
   if (process.env.ASSISTANT_DB_PATH && !process.env.CALL_OPENER_LIVE) return null;
   const ctl = new AbortController();
@@ -87,7 +125,7 @@ const defaultWriter: AskWriter = async (goal) => {
   try {
     return await withLlmContext({ caller: 'call-opener', lane: 'batch' }, () => openAIText({
       model: process.env.CALL_OPENER_MODEL || OPENAI_ROUTER_MODEL,
-      system: ASK_RULES,
+      system: introRules.length ? ASK_RULES + NO_INTRO_RULES(introRules) : ASK_RULES,
       prompt: `GOAL: ${goal.replace(/\s+/g, ' ').slice(0, 800)} →`,
       maxOutputTokens: 120,
       signal: ctl.signal,
@@ -103,8 +141,20 @@ export function setAskWriter(fn: AskWriter | null): void { writer = fn ?? defaul
 
 /** The first question for this goal, or null (no model, too slow, or unusable): the prompt rule takes over. */
 export async function writeOpenerAsk(goal: string): Promise<string | null> {
+  return (await writeOpener(goal))?.ask ?? null;
+}
+
+/**
+ * The first question, and whether one of the owner's rules says this kind of call opens
+ * without an introduction. The rules only count when the writer was shown them and marked
+ * the question.
+ */
+export async function writeOpener(goal: string, introRules: string[] = []): Promise<{ ask: string; noIntro: boolean } | null> {
   try {
-    return cleanAsk((await writer(goal)) ?? '');
+    const raw = ((await writer(goal, introRules)) ?? '').trim();
+    const marked = /^NOINTRO\b[:\s-]*/i.test(raw);
+    const ask = cleanAsk(raw.replace(/^NOINTRO\b[:\s-]*/i, ''));
+    return ask ? { ask, noIntro: marked && introRules.length > 0 } : null;
   } catch (err) {
     console.warn('[phone] opener question not written:', err instanceof Error ? err.message.slice(0, 120) : err);
     return null;

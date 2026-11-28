@@ -10,6 +10,7 @@ import { listPendingActions, listFamilyListItems, getRecentMessagesWithMetadata,
 import { toolRegistry } from './tools/index.js';
 import { getProfileConfig, getTimezone } from './config.js';
 import { localOffset, tzAbbrev } from './lib/time.js';
+import { urgentRule } from './lib/urgent.js';
 import { planRetrieval } from './retrieval-planner.js';
 import { FAMILY_TURN_MANIFEST_TOOL } from './family-turn-manifest.js';
 import { getRecentCheckinMeta, getRecentCheckin } from './checkins.js';
@@ -689,6 +690,8 @@ export function loadSystemBlocks(
   // Owner-only: never render the owner's whereabouts into a shared or warm-tone session.
   const whereabouts = !isSharedAudience && user.tone === 'direct' ? getWhereabouts() : '';
   if (whereabouts) dynamicParts.push(whereabouts);
+  // Urgent asks (due today within hours) say so first and go for the fastest route.
+  if (!isSharedAudience && user.tone === 'direct') dynamicParts.push(urgentRule());
 
   // Check-in replies. Check-ins number their items 1..5 (not task ids) and offer
   // "more"; a terse reply only makes sense against the message it answers.

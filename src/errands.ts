@@ -32,7 +32,8 @@ import { setErrandLine } from './jobs.js';
 import { createCalendarEventRaw } from './tools/calendar.js';
 import { normalizePhone } from './lib/phone.js';
 import { todayET } from './lib/time-et.js';
-import { localOffset } from './lib/time.js';
+import { localOffset, localYmd } from './lib/time.js';
+import { isUrgent, localAt, manualRoute, urgentLine } from './lib/urgent.js';
 import { checkDone } from './lib/verify.js';
 import { getBotName, getOwner, getTimezone } from './config.js';
 import {
@@ -240,7 +241,9 @@ export function prepareErrand(p: Record<string, unknown>): Prepared {
 export function summarizeEnvelope(e: Envelope): string {
   const [first, ...backups] = e.targets;
   const who = `${first.name} ${fmtPhone(first.phone)}${backups.length ? ` (backup: ${backups.map((t) => t.name).join(', ')})` : ''}`;
+  const dl = deadlineAt(e.goal, e.deadline, new Date().toISOString().replace('T', ' ').slice(0, 19));
   const lines = [
+    isUrgent(dl) ? urgentLine(dl!) : '',
     `🧾 ${e.goal}${e.deadline ? `, by ${e.deadline}` : ''}${e.window ? `, aiming for ${e.window}` : ''}`,
     `Calls: ${who}, up to ${e.max_calls}x`,
     e.share ? `Shares: ${e.share}` : '',
@@ -326,6 +329,20 @@ function deadlineSoon(e: Envelope): boolean {
   return end - Date.now() < 24 * 3600_000;
 }
 
+/**
+ * When the errand stops being useful: the goal's own time on the deadline day ("today, 1:10
+ * PM") if it gives one, else the end of the deadline day. A goal that says "today" with no
+ * deadline counts the day it was asked. Null when there's no deadline at all.
+ */
+export function deadlineAt(goal: string, deadline: string | null, created: string): Date | null {
+  const tm = goal.match(/\b(\d{1,2})(?::(\d\d))?\s*(am|pm)\b/i);
+  const day = deadline ?? (/\btoday\b|\btonight\b/i.test(goal) ? localYmd(new Date(`${created.replace(' ', 'T')}Z`)) : null);
+  if (!day) return null;
+  if (!tm) return localAt(day, 23, 59);
+  const h = Number(tm[1]) % 12 + (tm[3].toLowerCase() === 'pm' ? 12 : 0);
+  return localAt(day, h, Number(tm[2] ?? 0));
+}
+
 // ── Owner notifications ─────────────────────────────────────────────────────
 
 type NotifyKind = 'done' | 'blocked' | 'failed' | 'callback';
@@ -361,6 +378,22 @@ async function tellOwner(row: ErrandRow, kind: NotifyKind, text: string): Promis
   // The owner approved this errand and is waiting on it: results go to them
   // directly, not into the next check-in.
   await updateOwner(subject, body, { milestone: true, source: 'errands' });
+}
+
+/**
+ * Urgent (due today within hours) and a try didn't work: the fastest manual route, at once
+ * and once per errand, as a direct message (not the next check-in). Any retry goes on
+ * alongside it.
+ */
+async function urgentRoute(row: ErrandRow, env: Envelope, target: { name: string; phone: string }, menuLog: string[] | undefined, said: string): Promise<void> {
+  const dl = deadlineAt(env.goal ?? row.goal, env.deadline ?? row.deadline, row.created_at);
+  if (!isUrgent(dl) || env.silent) return;
+  if (getErrandEvents(row.id, 200).some((e) => e.type === 'urgent_route')) return;
+  const text = `${urgentLine(dl!)} The first try didn't get it done. ${manualRoute({ name: target.name, phone: fmtPhone(target.phone), menuLog, said, goal: env.goal })} I'll keep trying meanwhile.`;
+  addErrandEvent(row.id, 'urgent_route', text);
+  if (notifyOverride) return notifyOverride(row, 'blocked', text);
+  try { await sendInterrupt({ source: 'errands', subject: `errand:${row.id}:urgent`, kind: 'reply', text }); }
+  catch (err) { console.error(`[errands] could not send the urgent route for #${row.id}:`, err); }
 }
 
 function shortGoal(goal: string): string {
@@ -709,6 +742,7 @@ export async function applyCallResult(id: number, result: CallResult): Promise<v
   ].filter(Boolean).join('\n');
   addErrandEvent(id, 'call_result', line + (extra ? `\n${extra}` : ''));
   recordCallNote(row, target, result);
+  if (result.status !== 'done') await urgentRoute(row, env, target, result.menuLog, `${result.outcome} ${result.transcriptTail ?? ''}`);
   // They asked not to be called again: never dial this number from any errand.
   const theySaid = (result.transcriptTail ?? '').split('\n').filter((l) => l.startsWith('Them:')).join(' ');
   if (!env.silent && askedNotToCall(theySaid)) {

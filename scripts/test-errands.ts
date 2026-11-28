@@ -52,6 +52,47 @@ function activate(payload: Record<string, unknown>): number {
 }
 
 try {
+  await check('urgent: due today within hours says so first; a failed try hands the owner the manual route', async () => {
+    const u = await import('../src/lib/urgent.js');
+    const now = new Date('2026-11-20T14:44:00Z');
+    const dl = errands.deadlineAt('Move the 3 show tickets (today, Fri Nov 20, 1:10 PM) to another date', null, '2026-11-20 14:44:00');
+    assert.equal(dl?.toISOString(), '2026-11-20T18:10:00.000Z', "the goal's own time on the day it was asked");
+    assert.equal(errands.deadlineAt('Book a roof inspection', '2026-11-25', '2026-11-20 14:00:00')?.toISOString(), '2026-11-26T04:59:00.000Z', 'end of the deadline day');
+    assert.equal(errands.deadlineAt('Book a roof inspection', null, '2026-11-20 14:00:00'), null);
+    assert.equal(u.isUrgent(dl, now), true);
+    assert.equal(u.urgentLine(dl!, now), '⏰ Urgent: due today at 1:10 PM (3h 26m from now).');
+    assert.equal(u.isUrgent(errands.deadlineAt('Book a roof inspection', '2026-11-25', '2026-11-20 14:00:00'), now), false, 'days out is not urgent');
+    assert.equal(u.isUrgent(dl, new Date('2026-11-20T18:30:00Z')), false, 'past the time');
+    assert.equal(u.menuPath(['Pressed 2 (existing order)', 'Pressed 2 (exchange)', 'Pressed 0 (operator)']), '2, then 2, then 0');
+    assert.equal(u.todayAtFromText("Exchange the tickets for today's 1:10 PM show on https://tickets.example.com/x", now)?.toISOString(), '2026-11-20T18:10:00.000Z');
+    assert.equal(u.todayAtFromText('Buy the tickets for Dec 6', now), null);
+    assert.equal(u.webManualRoute('go to https://tickets.example.com/exchange?o=1 and move them'), 'Fastest by hand: do it yourself at https://tickets.example.com/exchange?o=1.');
+    const r = u.manualRoute({ name: 'Example Tickets Support', phone: '(202) 555-0147', menuLog: ['Pressed 2 (x)', 'Pressed 0 (y)'], said: 'fill out the form at the bottom of your confirmation email' });
+    assert.match(r, /^Fastest by hand: call Example Tickets Support at \(202\) 555-0147 \(the menu I took: 2, then 0; say "representative" or press 0 when it loops\)\. Or use the form link in your confirmation email/);
+    assert.match(u.urgentRule(now), /^URGENT ASKS \(now Fri .* ET\): .*"Urgent: due today at <time>\."/);
+
+    // On a real errand: the proposal leads with it, and the first failed call sends the route once.
+    const soon = new Date(Date.now() + 2 * 3600_000);
+    const hm = soon.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
+    const sameDay = soon.toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) === new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+    const goal = `Move the show tickets (today, ${hm}) to another date`;
+    const p = errands.prepareErrand({ ...base, goal });
+    assert.ok(!('error' in p));
+    if ('error' in p) return;
+    if (sameDay) assert.match(p.summary.split('\n')[0], /^⏰ Urgent: due today at /);
+    const id = activate({ ...base, goal });
+    await errands.applyCallResult(id, { status: 'retry_later', outcome: 'The menu kept looping.', followUp: '', transcriptTail: '', menuLog: ['Pressed 2 (existing order)', 'Pressed 0 (operator)'] });
+    await errands.applyCallResult(id, { status: 'retry_later', outcome: 'The menu kept looping.', followUp: '', transcriptTail: '' });
+    const urgent = told.filter((x) => x.id === id && /Fastest by hand/.test(x.text));
+    if (sameDay) {
+      assert.equal(urgent.length, 1, 'once per errand');
+      assert.match(urgent[0].text, /call Quick Lube Springfield at 732-555-2142 \(the menu I took: 2, then 0;.*I'll keep trying meanwhile\.$/);
+    }
+    const calm = activate(base);
+    await errands.applyCallResult(calm, { status: 'retry_later', outcome: 'No answer.', followUp: '', transcriptTail: '' });
+    assert.equal(told.filter((x) => x.id === calm && /Fastest by hand/.test(x.text)).length, 0, 'no deadline: no urgent route');
+  });
+
   await check('proposal summary lists targets, share, cap, and transcript default', () => {
     const p = errands.prepareErrand(base);
     assert.ok(!('error' in p));

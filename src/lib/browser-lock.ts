@@ -8,6 +8,11 @@
 let tail: Promise<unknown> = Promise.resolve();
 let holder: string | null = null;
 
+/** Who holds the lock right now (null when free). */
+export function browserLockHolder(): string | null {
+  return holder;
+}
+
 /** Run `fn` with exclusive access to the Chrome bridge. Queues if held. */
 export function withBrowserLock<T>(label: string, fn: () => Promise<T>): Promise<T> {
   const prev = tail;

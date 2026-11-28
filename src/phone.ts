@@ -33,8 +33,9 @@ import {
   lookupCaller, connectDecision, deliverMessage, logConnected, logDeclined, type ReceptionCaller,
 } from './reception.js';
 import { CallTimeline } from './lib/call-timing.js';
+import { preferencesFor } from './lib/preferences.js';
 import { ReplyGate, endsTurn, isPresenceCheck } from './lib/reply-gate.js';
-import { needsRecordingNotice, openerLine, whoLine, writeOpenerAsk } from './lib/call-opener.js';
+import { needsRecordingNotice, noIntroRules, openerLine, saidOpener, whoLine, writeOpener } from './lib/call-opener.js';
 import { CallStage, isGoodbye, sendMessageKey } from './lib/call-stage.js';
 import { MenuNav } from './menu-nav.js';
 import { openAsk, registerLiveCall, unregisterLiveCall, callsChanged } from './call-safety-net.js';
@@ -903,7 +904,9 @@ ${first} Never "calling for ${full}" (it sounds like you're looking for them the
 }
 
 /** Once the assistant has introduced itself: never again, only a short repair (exported for tests). */
-export function afterIntroRule(): string {
+export function afterIntroRule(o: { plain?: boolean } = {}): string {
+  // The opener had no introduction (the owner's rule for this kind of call): keep it that way.
+  if (o.plain) return `You have ALREADY said your opening line on this call. Do not introduce yourself, say your name or say who you work for unless they ask who is calling. If they say "hello?" again or didn't catch you, repeat only the question in a few words and go on.`;
   return `You have ALREADY introduced yourself on this call. Never introduce yourself again and never repeat your name or who you work for, even if they say "hello?" again or talk over you. If they didn't catch you, say only a few words about why you're calling ("Sorry, I'm calling about a table for tomorrow night.") and go on.`;
 }
 
@@ -966,7 +969,7 @@ export function errandSessionConfig(call: ErrandCall, opts: { introduced?: boole
         ? /message|voice ?mail|leave|record/i.test(call.menuLog.at(-1) ?? '')
           ? `This call is already in progress. You chose the option to leave a message (${call.menuLog.join('; ')}). After the beep, or as soon as it goes quiet, leave your one short message now, then call end_call with status "voicemail".`
           : `This call is already in progress. You are working through their automated phone menu; so far: ${call.menuLog.join('; ')}. Listen to what comes next. Only introduce yourself once a person answers or a voicemail beep sounds. If no one comes on after a while, say your message anyway: it may be recording.`
-        : opts.introduced ? afterIntroRule() : openerRule(bot, full, { ai: openerSaysAI(), notice: needsRecordingNotice(call.to, recorded), line: call.opener }),
+        : opts.introduced ? afterIntroRule({ plain: !!call.opener && !isIntro(call.opener, bot) }) : openerRule(bot, full, { ai: openerSaysAI(), notice: needsRecordingNotice(call.to, recorded), line: call.opener }),
       call.callback ? '' : conversationRule(),
       call.callback ? '' : staged
         ? 'Phone menus, hold music and recordings are handled for you: you are only asked to speak once a person (or a voicemail beep) is on the line. Never speak to a recording.'
@@ -1556,7 +1559,9 @@ function runCall(callId: string, call: PendingCall): void {
       timeline.line('Bot', String(ev.transcript));
       // Introduce once, enforced here: once it has said who it is, the opener rule is
       // replaced by "never again, a short repair at most" for the rest of the call.
-      if (call.kind === 'errand' && !call.reception && !introduced && (!staged || stage.stage === 'person' || stage.stage === 'greeting') && isIntro(String(ev.transcript))) {
+      // An opener with no introduction (the owner's rule for that kind of call) counts once it's said.
+      if (call.kind === 'errand' && !call.reception && !introduced && (!staged || stage.stage === 'person' || stage.stage === 'greeting')
+        && (isIntro(String(ev.transcript)) || (!!call.opener && !isIntro(call.opener) && saidOpener(String(ev.transcript), call.opener)))) {
         introduced = true;
         send({ type: 'session.update', session: { type: 'realtime', instructions: errandSessionConfig(call, { introduced: true }).instructions } });
       }
@@ -2043,10 +2048,13 @@ export async function runPlaceCall(action: Action): Promise<{ outcome: string; a
  */
 export async function openerFor(goal: string, to: string): Promise<string | undefined> {
   if (/\bCANARY\b/.test(goal)) return undefined;
-  const ask = await writeOpenerAsk(goal);
-  if (!ask) return undefined;
+  // The owner's standing rules about introductions ("store calls: don't introduce yourself as an assistant").
+  let rules: string[] = [];
+  try { rules = noIntroRules(preferencesFor(goal)); } catch { /* none */ }
+  const written = await writeOpener(goal, rules);
+  if (!written) return undefined;
   const o = getOwner();
-  return openerLine(getBotName(), o.fullName || o.name, ask, { ai: openerSaysAI(), notice: needsRecordingNotice(to, recordingCalls()) });
+  return openerLine(getBotName(), o.fullName || o.name, written.ask, { ai: openerSaysAI(), notice: needsRecordingNotice(to, recordingCalls()), noIntro: written.noIntro });
 }
 
 /** Dial one errand step. The result comes back through setErrandCallHooks. */

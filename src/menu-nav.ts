@@ -71,6 +71,20 @@ export function sameMenu(a: string, b: string): boolean {
 }
 
 export const MAX_PRESSES = 8;
+// "To return to the main menu, press zero or remain on the line" can loop several times; a
+// call that gives up there hangs up on a line that would have reached someone. A menu that
+// says to stay on the line is held, not dropped, more patiently when the goal says to hold.
+const HOLD_RE = /\b(remain|stay) on the line\b|\bplease (continue to )?hold\b|\bremain on hold\b|\bnext available\b/i;
+const HOLD_GOAL = /\bhold\b|\bstay on the line\b|until (a|someone|a person)[^.]{0,20}(picks? up|answers)/i;
+/** An offered key whose option reaches a person or "everything else" (never a language option). */
+export function otherRoute(menu: string, pressed: string[]): string | null {
+  const opts = [...menu.matchAll(/([^.?!]*?)\b(?:press|dial|select(?: option)?)\s+(\d|zero)\b([^.?!]*)/gi)].map((m) => ({ text: `${m[1]} ${m[3]}`.toLowerCase(), key: m[2].toLowerCase() === 'zero' ? '0' : m[2] }));
+  const fresh = opts.filter((o) => !pressed.includes(o.key) && !/espa[nñ]ol|spanish|fran[cç]ais|language/.test(o.text));
+  const pick = (re: RegExp) => fresh.find((o) => re.test(o.text))?.key ?? null;
+  return pick(/something else|all other|other (questions|inquiries|issues)|anything else|general|representative|agent|operator|speak (to|with)/)
+    // Sales lines are staffed: a "new customer / purchase" option often reaches a person when service only loops.
+    ?? pick(/new customer|purchas|buy|sales/);
+}
 const REPEAT_BLOCK_MS = 3_000;
 
 export class MenuNav {
@@ -79,6 +93,9 @@ export class MenuNav {
   /** Each menu reading we acted on. */
   private seen: string[] = [];
   private loops = 0;
+  private holds = 0;
+  private triedOther = false;
+  private saidRep = false;
   private lastPress = { digits: '', at: 0 };
   readonly pressed: string[] = [];
 
@@ -97,8 +114,17 @@ export class MenuNav {
     if (this.seen.some((m) => sameMenu(m, menu))) {
       this.loops++;
       this.consume(menu);
-      if (this.loops === 1) return this.press('0', 'same menu again: operator');
-      if (this.loops === 2) return { action: 'say', words: 'representative', reason: 'same menu again: asked for a person' };
+      // The ladder: 0, then an untried route that reaches a person or "something else", then "representative" once,
+      // then hold if the line says to stay on it (longer when the goal says to hold), else stuck.
+      if (this.loops === 1 && !this.pressed.includes('0')) return this.press('0', 'same menu again: operator');
+      if (!this.triedOther) {
+        this.triedOther = true;
+        const k = otherRoute(menu, this.pressed);
+        if (k) return this.press(k, 'same menu again: another route to a person');
+      }
+      if (!this.saidRep) { this.saidRep = true; return { action: 'say', words: 'representative', reason: 'same menu again: asked for a person' }; }
+      const maxHolds = HOLD_GOAL.test(this.goal) ? 20 : 3;
+      if (HOLD_RE.test(menu) && this.holds < maxHolds) { this.holds++; return { action: 'wait', reason: `holding: it says to stay on the line (${this.holds}/${maxHolds})` }; }
       return { action: 'stuck', reason: 'the same menu kept coming back' };
     }
     let choice: MenuChoice;

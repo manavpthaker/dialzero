@@ -136,6 +136,23 @@ try {
     nav.setMenuChooser(null);
   });
 
+  await check('menu: another route, "representative" once, then hold when the goal says to hold', async () => {
+    nav.setMenuChooser(async () => ({ action: 'press', digits: '2', reason: 'existing order' }));
+    const main = "If you're a new customer looking for assistance purchasing tickets, please press 1. If you're an existing customer looking for assistance with your order, please press 2. Para asistencia en español, seleccione la opción 8.";
+    const sub = 'If you did not receive your confirmation or need it resent to you, please press 1. To repeat this information, please press 2. To return to the main menu, please press zero or remain on the line.';
+    let t = 0;
+    const m = new nav.MenuNav('Move the tickets. Press 0 or stay on the line for an operator and hold until a person picks up.', () => t);
+    m.heard(main); assert.equal((await m.decide()).digits, '2');
+    t += 10_000; m.heard(sub); assert.equal((await m.decide()).digits, '2');
+    t += 10_000; m.heard(main); assert.deepEqual(await m.decide(), { action: 'press', digits: '0', reason: 'same menu again: operator' });
+    t += 10_000; m.heard(main); assert.deepEqual(await m.decide(), { action: 'press', digits: '1', reason: 'same menu again: another route to a person' }, 'the sales route, never Spanish');
+    t += 10_000; m.heard(main); assert.equal((await m.decide()).words, 'representative');
+    t += 10_000; m.heard(sub); assert.equal((await m.decide()).action, 'wait', 'it says to remain on the line: hold');
+    assert.equal(nav.otherRoute('For billing press 1. For anything else, press 4.', ['1']), '4');
+    assert.equal(nav.otherRoute('Para español, oprima 8. Para asistencia en español, press 8.', []), null);
+    nav.setMenuChooser(null);
+  });
+
   await check('menu: the model\'s answer is checked, and a broken model just waits', async () => {
     assert.deepEqual(nav.parseChoice('{"action":"press","digits":"1#","reason":"sales"}'), { action: 'press', digits: '1#', reason: 'sales' });
     assert.equal(nav.parseChoice('{"action":"press","digits":"one"}').action, 'wait', 'no real keys');
