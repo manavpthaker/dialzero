@@ -29,7 +29,7 @@ export const REASON_WORDS: Record<Reason, string> = { did_it: 'did it', not_need
 export const STRIKES_TO_ASK = 3;
 const STRIKE_REASONS = new Set<Reason>(['not_mine', 'wrong']);
 const SOURCE = 'owner-clear';
-const OWNER = { by: 'owner' as const, source: SOURCE, his: true };
+const OWNER = { by: 'owner' as const, source: SOURCE, ownWords: true };
 
 /** What made an item. `auto`: made without the owner asking (only those take strikes and can be blocked). */
 export interface Source { type: string; id: string; label: string; auto: boolean }

@@ -214,7 +214,7 @@ export async function ingest(sig: Signal, d: IngestDeps = {}): Promise<Step[]> {
     const target = open[(done[1] ? Number(done[1]) : 1) - 1];
     if (target) {
       for (const k of ['primary', 'reply', 'waiting_on'] as const) closeDuty(target.id, k, sig, 'The owner said done', steps);
-      cmd({ type: 'set_state', item: target.id, to: 'done', by: 'owner', his: true, reason: 'The owner said done', source: SOURCE, sourceKey: `${sig.ref}:ownerdone`, evidence: sig.ref });
+      cmd({ type: 'set_state', item: target.id, to: 'done', by: 'owner', ownWords: true, reason: 'The owner said done', source: SOURCE, sourceKey: `${sig.ref}:ownerdone`, evidence: sig.ref });
       steps.push({ ref: sig.ref, action: 'close', item: target.id, why: dry ? 'would close: the owner said done' : 'The owner said done' });
       return steps;
     }

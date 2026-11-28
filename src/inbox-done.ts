@@ -162,7 +162,7 @@ export function markLooksDone(taskId: number): { ok: boolean; line: string } {
   const l = looksDone(taskId);
   if (!OPEN_TASK_STATUS.includes(t.status)) { clearLooksDone(taskId); return { ok: false, line: `Already ${t.status}.` }; }
   const why = l ? `the owner marked it done from the email (${l.sender}: ${l.gist})` : 'the owner marked it done';
-  closeRef(`task:${taskId}`, 'done', { by: 'owner', source: 'owner-text', his: true, reason: why.slice(0, 300) }, l?.email ? { evidence: l.email } : {});
+  closeRef(`task:${taskId}`, 'done', { by: 'owner', source: 'owner-text', ownWords: true, reason: why.slice(0, 300) }, l?.email ? { evidence: l.email } : {});
   clearLooksDone(taskId);
   return { ok: true, line: `Done: ${t.title}` };
 }

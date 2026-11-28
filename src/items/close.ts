@@ -17,7 +17,7 @@ import { applyCommand, type By } from './apply.js';
 import { itemsOn, onItemMoved, onRowMoved, onRowSnoozed, type ItemMove, type RowWho } from './follow-hook.js';
 import { ensureItems, getItem, isoNow, uuidv7, CLOSED_STATES, OPEN_STATES, type ItemRow, type ItemState } from './store.js';
 
-export interface Who { by: By; source: string; reason: string; his?: boolean; at?: string }
+export interface Who { by: By; source: string; reason: string; ownWords?: boolean; at?: string }
 export type CloseTo = 'done' | 'dropped' | 'dismissed';
 const isOpen = (s: string) => (OPEN_STATES as string[]).includes(s);
 const isClosed = (s: string) => (CLOSED_STATES as string[]).includes(s);
@@ -57,7 +57,7 @@ export interface MoveOpts { evidence?: string; closeDuties?: boolean; sourceKey?
 
 function move(itemId: string, to: ItemState, w: Who, o: MoveOpts & { snoozeUntil?: string | null; follows?: boolean } = {}) {
   return applyCommand({ type: 'set_state', item: itemId, to, by: w.by, reason: w.reason.slice(0, 300), source: w.source, sourceKey: o.sourceKey ?? keyOf(w.source, `${to}:${itemId}`),
-    ...(w.at ? { at: w.at } : {}), ...(w.his ? { his: true } : {}), ...(o.evidence ? { evidence: o.evidence } : {}), ...(o.closeDuties ? { closeDuties: true } : {}),
+    ...(w.at ? { at: w.at } : {}), ...(w.ownWords ? { ownWords: true } : {}), ...(o.evidence ? { evidence: o.evidence } : {}), ...(o.closeDuties ? { closeDuties: true } : {}),
     ...(o.snoozeUntil !== undefined ? { snoozeUntil: o.snoozeUntil } : {}), ...(o.follows ? { follows: true } : {}), ...(o.skipRefs ? { skipRefs: o.skipRefs } : {}),
     ...(o.rowBefore ? { rowBefore: o.rowBefore } : {}), ...(o.meta ? { meta: o.meta } : {}) });
 }
@@ -272,7 +272,7 @@ export function onItem(itemId: string, from: string, to: string, c: ItemMove): v
   if (!itemsOn()) return;
   const it = getItem(itemId);
   if (!it) return;
-  const w: Who = { by: c.by, source: c.source, reason: c.reason, ...(c.his ? { his: true } : {}) };
+  const w: Who = { by: c.by, source: c.source, reason: c.reason, ...(c.ownWords ? { ownWords: true } : {}) };
   const skip = Array.isArray(c.skipRefs) ? c.skipRefs as string[] : [];
   if (isClosed(to) && isOpen(from)) followClose(it, to as CloseTo, w, skip, c.rowBefore as { ref: string; status: string } | undefined);
   else if (isOpen(to) && isClosed(from)) followReopen(it, w, /^undo_/.test(c.type) ? lastUndoOf(itemId) : null, skip);
@@ -296,7 +296,7 @@ export function onRow(ref: string, rw: RowWho | undefined): void {
     if (!part) void import('./mirror.js').then((m) => m.mirrorPass()).catch((err) => console.warn('[items] mirror:', err instanceof Error ? err.message : err));
     return;
   }
-  const w: Who = { by: rw?.by ?? 'rule', source: rw?.source ?? `${p.kind}-row`, reason: rw?.reason ?? `its ${p.kind === 'email_open_loops' ? 'email loop' : p.kind} is ${rowStatus(ref)}`, ...(rw?.his ? { his: true } : {}) };
+  const w: Who = { by: rw?.by ?? 'rule', source: rw?.source ?? `${p.kind}-row`, reason: rw?.reason ?? `its ${p.kind === 'email_open_loops' ? 'email loop' : p.kind} is ${rowStatus(ref)}`, ...(rw?.ownWords ? { ownWords: true } : {}) };
   for (const it of its) {
     if (!open && isOpen(it.state)) {
       move(it.id, closedAs(ref), w, { evidence: ref, follows: true, skipRefs: [ref], ...(rw?.from ? { rowBefore: { ref, status: rw.from } } : {}) });

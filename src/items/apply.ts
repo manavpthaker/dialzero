@@ -7,8 +7,8 @@ import { isBusinessPerson } from '../people/business.js';
 import { counterpartyPersonId, ensureItems, getItem, isoNow, itemByKey, uuidv7, CLOSED_STATES, OPEN_STATES, STATES, type ActionKind, type ItemRow, type ItemState, type Owner, type Role } from './store.js';
 
 export type By = 'owner' | 'assistant' | 'rule';
-/** his: the assistant acting on the owner's own words (their chat), logged so it counts as theirs. */
-interface Base { by: By; reason: string; source: string; sourceKey: string; at?: string; his?: boolean; /** More on the state event (a clear's reason and source). */ meta?: Record<string, unknown> }
+/** ownWords: the assistant acting on the owner's own words (their chat), logged so it counts as theirs. */
+interface Base { by: By; reason: string; source: string; sourceKey: string; at?: string; ownWords?: boolean; /** More on the state event (a clear's reason and source). */ meta?: Record<string, unknown> }
 export type DutyKind = 'primary' | 'reply' | 'waiting_on';
 export type Command =
   | (Base & { type: 'create'; key: string; kind: string; title: string; state: ItemState; owner: Owner; dueAt?: string | null; legacyRef?: string | null; origin: string; counterparty?: string | null; actionKind?: ActionKind | null })
@@ -63,7 +63,7 @@ export function moveAllowed(from: ItemState | null, to: ItemState, by: By, o: { 
 }
 
 function event(item: string, type: string, c: Base, data?: Record<string, unknown>, evidence?: string): void {
-  if (c.his && (type === 'state' || type === 'reopened')) data = { ...(data ?? {}), his: true };
+  if (c.ownWords && (type === 'state' || type === 'reopened')) data = { ...(data ?? {}), ownWords: true };
   if (c.meta && type === 'state') data = { ...(data ?? {}), ...c.meta };
   db.prepare('INSERT INTO item_events (item_id, type, by, reason, evidence_id, data, at, source, source_event_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(item, type, c.by, c.reason.slice(0, 500), evidence ?? null, data ? JSON.stringify(data) : null, c.at ?? isoNow(), c.source, c.sourceKey);

@@ -482,7 +482,7 @@ export function replyLine(it: Pick<ItemRow, 'id' | 'title' | 'due_at' | 'counter
   return `Reply owed: ${name}${sub && sub !== name ? ` · ${sub}` : ''}${why ? ` (${why})` : ''}`;
 }
 
-const OWNER = { by: 'owner' as const, source: 'owner-text', his: true };
+const OWNER = { by: 'owner' as const, source: 'owner-text', ownWords: true };
 /**
  * The owner's word on a reply owed: "no reply needed" drops the reply duty (and so closes it), "replied another way"
  * closes it done, "don't flag them" / "always flag them" / "block them" set the sender's rule. Null: not one of these.

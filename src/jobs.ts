@@ -418,7 +418,7 @@ async function itemOfKey(key: string): Promise<ItemRow | null> {
   if (!it) { (await import('./items/mirror.js')).mirrorPass(); it = store.itemForRef(key); }
   return it ?? null;
 }
-const OWNER_TEXT = { by: 'owner' as const, source: 'owner-text', his: true };
+const OWNER_TEXT = { by: 'owner' as const, source: 'owner-text', ownWords: true };
 /** Close (done) or drop an open entry through its item; the rows follow. Null when there's no item to move. */
 async function viaItem(key: string, to: 'done' | 'dropped', reason: string): Promise<string | null> {
   const it = await itemOfKey(key);

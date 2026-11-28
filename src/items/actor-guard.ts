@@ -76,7 +76,7 @@ function ownersClose(itemId: string): boolean {
   const e = db.prepare("SELECT by, source, data FROM item_events WHERE item_id = ? AND type = 'state' ORDER BY seq DESC LIMIT 1").get(itemId) as { by: string; source: string; data: string | null } | undefined;
   if (!e) return false;
   if (e.by === 'owner' || e.source === 'source-block') return true;
-  try { return (JSON.parse(e.data ?? '{}') as { his?: boolean }).his === true; } catch { return false; }
+  try { return (JSON.parse(e.data ?? '{}') as { ownWords?: boolean }).ownWords === true; } catch { return false; }
 }
 
 /** The note an old row carries when the guard stopped it. */

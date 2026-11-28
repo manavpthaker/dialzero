@@ -2,8 +2,8 @@
 // so its item follows (src/items/close.ts). A registry with no imports, so db.ts can call it without loading the items
 // graph before its own tables exist. close.ts registers itself when it loads; a row moved before that waits for it.
 
-/** Who moved a row. `his`: the assistant acting on the owner's own words. `from`: the row's status before the move. */
-export interface RowWho { by: 'owner' | 'assistant' | 'rule'; source: string; reason?: string; his?: boolean; from?: string }
+/** Who moved a row. `ownWords`: the assistant acting on the owner's own words. `from`: the row's status before the move. */
+export interface RowWho { by: 'owner' | 'assistant' | 'rule'; source: string; reason?: string; ownWords?: boolean; from?: string }
 /** follow: false when close.ts itself writes the row (the item moved first). */
 export interface RowOpts { who?: RowWho; follow?: boolean }
 
@@ -47,7 +47,7 @@ export function rowMoved(ref: string, who?: RowWho): void {
 }
 
 /** An item's state moved through applyCommand: its old rows follow. */
-export interface ItemMove { by: 'owner' | 'assistant' | 'rule'; reason: string; source: string; sourceKey: string; his?: boolean; type: string; [k: string]: unknown }
+export interface ItemMove { by: 'owner' | 'assistant' | 'rule'; reason: string; source: string; sourceKey: string; ownWords?: boolean; type: string; [k: string]: unknown }
 type ItemHandler = (item: string, from: string, to: string, c: ItemMove) => void;
 let itemHandler: ItemHandler | null = null;
 const itemWaiting: Array<[string, string, string, ItemMove]> = [];

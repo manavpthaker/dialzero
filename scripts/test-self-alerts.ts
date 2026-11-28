@@ -198,7 +198,7 @@ try {
     await wd.watchdogTick(async (t) => { sent.push(t); }, t0, red);
     await wd.watchdogTick(async (t) => { sent.push(t); }, t0 + 31 * 60_000, red);
     const back = itemByKey('assistant:watchdog:nightly-backup')!;
-    close.dropItem(back.id, { by: 'owner', source: 'owner-text', reason: 'the owner said stop', his: true });
+    close.dropItem(back.id, { by: 'owner', source: 'owner-text', reason: 'the owner said stop', ownWords: true });
     await wd.watchdogTick(async (t) => { sent.push(t); }, t0 + 32 * 60_000, [{ name: 'nightly backup', status: 'ok', detail: 'backed up' }]);
     assert.equal(sent.length, 2, 'the broken and fixed texts still go');
   });
