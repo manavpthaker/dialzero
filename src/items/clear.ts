@@ -102,7 +102,13 @@ export function sourceOf(it: Pick<ItemRow, 'id' | 'legacy_ref' | 'counterparty_e
       return { type: 'task_source', id: 'email', label: 'email', auto: true };
     }
   }
-  // An item with no old row: who it is with, else what made it.
+  // An item with no old row: an email's sender (email focus), else who it is with, else what made it.
+  const origin = one<{ ref: string }>("SELECT ref FROM item_evidence WHERE item_id = ? AND role = 'origin' LIMIT 1", it.id)?.ref;
+  if (origin?.startsWith('mail:')) {
+    let from: string | null = null;
+    try { from = emailIn((JSON.parse(one<{ body_json: string | null }>("SELECT body_json FROM episodes WHERE source_ref = ? LIMIT 1", origin)?.body_json ?? '{}') as { from?: string }).from); } catch { from = null; }
+    if (from) return sender(from);
+  }
   if (it.counterparty_entity_id) return { type: 'person', id: it.counterparty_entity_id, label: personLabel(it.counterparty_entity_id), auto: true };
   const made = one<{ source: string }>("SELECT source FROM item_events WHERE item_id = ? AND type = 'created' ORDER BY seq LIMIT 1", it.id)?.source ?? 'unknown';
   return { type: 'maker', id: made, label: words(made), auto: made !== 'owner-text' && made !== 'owner' };
@@ -237,6 +243,14 @@ export function unblockSource(type: string, id: string, at = isoNow()): ClearRes
   db.prepare("UPDATE source_rules SET rule = 'kept', at = ?, kept_n = ? WHERE source_type = ? AND source_id = ?").run(at, strikes(type, id), type, id);
   console.log(`[clear] turned back on: ${type} ${id}`);
   return { ok: true, line: `Back on. New things from ${r.label ?? id} land on their list again.` };
+}
+
+/** The owner's own "block them" (a sender, from email focus): stopped now, listed and turned back on like any stop. */
+export function blockSource(type: string, id: string, label: string, at = isoNow()): void {
+  ensure();
+  db.prepare(`INSERT INTO source_rules (source_type, source_id, label, rule, ask_item, kept_n, at) VALUES (?, ?, ?, 'blocked', NULL, NULL, ?)
+    ON CONFLICT (source_type, source_id) DO UPDATE SET rule = 'blocked', label = excluded.label, at = excluded.at`).run(type, id, label, at);
+  console.log(`[clear] blocked by the owner: ${type} ${id}`);
 }
 
 /** A source the owner said to stop. Never throws (false on any error). */

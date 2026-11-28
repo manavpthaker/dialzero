@@ -89,8 +89,9 @@ export function startItems(): void {
   };
   // A new item names its one real person from its origin (src/people/item-links.ts registers the hook).
   void import('../people/item-links.js').catch((err) => console.error('[items] people links:', err instanceof Error ? err.message : err));
-  // The closer's 15-minute step (AUTO_CLOSE).
+  // The closer's 15-minute step (AUTO_CLOSE), and how a reply owed from email reads and answers by text.
   void import('./closer.js').catch((err) => console.error('[items] closer:', err instanceof Error ? err.message : err));
+  void import('../email-focus.js').catch((err) => console.error('[items] email focus:', err instanceof Error ? err.message : err));
   void mirror();
   mirrorTimer = setInterval(() => { void mirror(); }, 60_000);
   mirrorTimer.unref?.();

@@ -81,13 +81,16 @@ export function forgetPlan(ask: ForgetAsk): ForgetPlan {
   return { factIds, statementIds: [...statementIds], episodeIds, episodeRefs: eps.map((e) => e.source_ref), pageIds, thingIds, identityKeys: idKeys, itemIds, ruleKeys, preview };
 }
 
-/** Learned-rule rows that name the words: 'rule:<type>\t<id>' (a source rule), 'log:<id>' (a block-log line), 'mistake:<id>'. */
+/** Learned-rule rows that name the words: 'rule:<type>\t<id>' (a source rule), 'log:<id>' (a block-log line), 'mistake:<id>',
+ *  'sender:<scope>' (an email focus sender rule). */
 function rulesFor(subject: string, phrase: string): string[] {
   const out = new Set<string>();
   for (const w of [subject, phrase].filter((x) => x.length >= MIN_PHRASE)) {
     if (hasTable('source_rules')) for (const r of db.prepare('SELECT source_type, source_id FROM source_rules WHERE instr(lower(COALESCE(label, \'\')), lower(?)) > 0 OR instr(lower(source_id), lower(?)) > 0').all(w, w) as Array<{ source_type: string; source_id: string }>) out.add(`rule:${r.source_type}\t${r.source_id}`);
     if (hasTable('source_block_log')) for (const r of db.prepare('SELECT id FROM source_block_log WHERE instr(lower(what), lower(?)) > 0 OR instr(lower(source_id), lower(?)) > 0').all(w, w) as Array<{ id: number }>) out.add(`log:${r.id}`);
     if (hasTable('item_mistakes')) for (const r of db.prepare('SELECT id FROM item_mistakes WHERE instr(lower(title), lower(?)) > 0 OR instr(lower(COALESCE(source_id, \'\')), lower(?)) > 0').all(w, w) as Array<{ id: number }>) out.add(`mistake:${r.id}`);
+    // Email focus's "always flag" / "don't flag" senders (src/email-focus.ts).
+    if (hasTable('email_focus_senders')) for (const r of db.prepare('SELECT scope FROM email_focus_senders WHERE instr(lower(scope), lower(?)) > 0').all(w) as Array<{ scope: string }>) out.add(`sender:${r.scope}`);
   }
   return [...out];
 }
@@ -205,6 +208,7 @@ export function applyForget(p: ForgetPlan): { facts: number; statements: number;
         if (hasTable('source_block_log')) out.rules += db.prepare('DELETE FROM source_block_log WHERE source_type = ? AND source_id = ?').run(type, id).changes;
       } else if (kind === 'log' && hasTable('source_block_log')) out.rules += db.prepare('DELETE FROM source_block_log WHERE id = ?').run(Number(rest)).changes;
       else if (kind === 'mistake' && hasTable('item_mistakes')) out.rules += db.prepare('DELETE FROM item_mistakes WHERE id = ?').run(Number(rest)).changes;
+      else if (kind === 'sender' && hasTable('email_focus_senders')) out.rules += db.prepare('DELETE FROM email_focus_senders WHERE scope = ?').run(rest).changes;
     }
   })();
   removeDocs(p.episodeRefs);
