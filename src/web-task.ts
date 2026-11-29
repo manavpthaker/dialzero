@@ -64,7 +64,7 @@ const TICK_MS = 5 * 60_000;
 const CHROME_WAIT_TRIES = 20;
 const STATE_GROUP = 'web-task';
 
-export const WEB_TASK_NOT_CONNECTED = "Chrome isn't connected on the mini, so I can't do that online right now.";
+export const WEB_TASK_NOT_CONNECTED = "Chrome isn't connected on this Mac, so I can't do that online right now.";
 
 /** Validates a web task and writes the phone-sized summary the owner approves. */
 export function prepareWebTask(p: Record<string, unknown>): Prepared {
@@ -337,7 +337,7 @@ export async function runWebTask(actionId: number, p: WebTaskPayload): Promise<W
       st.runs++;
       saveState(actionId, st);
       if (!d.isConnected()) {
-        result = { status: 'failed', summary: "Chrome on the mini wasn't connected for about an hour." };
+        result = { status: 'failed', summary: "Chrome on this Mac wasn't connected for about an hour." };
       } else {
         try {
           const timeoutMs = TIMEOUT_MS();

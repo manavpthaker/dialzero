@@ -101,7 +101,7 @@ export async function chromeHealthTick(): Promise<'ok' | 'reloaded' | 'down' | '
   const waiting = d.jobsWaiting();
   if (down >= ALERT_AFTER_MS && waiting.length && state.alertedOn !== todayET()) {
     state.alertedOn = todayET();
-    await d.alert(`Chrome on the mini isn't connected, so I've paused: ${waiting[0]}${waiting.length > 1 ? ` (+${waiting.length - 1} more)` : ''}. Open Chrome on the mini and I'll pick it back up.`).catch(() => {});
+    await d.alert(`Chrome on this Mac isn't connected, so I've paused: ${waiting[0]}${waiting.length > 1 ? ` (+${waiting.length - 1} more)` : ''}. Open Chrome on this Mac and I'll pick it back up.`).catch(() => {});
     return 'alerted';
   }
   if (down >= OPEN_AFTER_MS && now - state.lastOpenAt > REOPEN_GAP_MS) {

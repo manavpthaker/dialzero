@@ -190,7 +190,7 @@ export async function runSendEmail(action: Action): Promise<ExecutorResult> {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (/insufficient|scope|403/i.test(msg)) {
-      throw new Error(`Gmail refused the send (${msg}). Run \`npm run auth:google\` once on the mini to grant the gmail.send permission`);
+      throw new Error(`Gmail refused the send (${msg}). Run \`npm run auth:google\` once on this Mac to grant the gmail.send permission`);
     }
     throw err;
   }

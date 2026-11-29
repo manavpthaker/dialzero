@@ -309,7 +309,7 @@ export function setBookingDeps(over: Partial<BookingDeps> | null): void {
 }
 export function bookingDeps(): BookingDeps { return deps; }
 
-export const NOT_CONNECTED = "Chrome isn't connected on the mini, so I can't book online right now. Want me to call them instead?";
+export const NOT_CONNECTED = "Chrome isn't connected on this Mac, so I can't book online right now. Want me to call them instead?";
 
 export function bookingPrompt(p: BookingPayload): string {
   return `You are booking something online for the owner, in the owner's own Chrome (logged in to Resy, OpenTable, Google, etc.). Today is ${todayET()} (${tzAbbrev()}).
@@ -453,7 +453,7 @@ export async function runWebBooking(actionId: number, p: BookingPayload): Promis
   let result: BookingResult;
 
   if (!d.isConnected()) {
-    result = { status: 'failed', summary: "Chrome isn't connected on the mini." };
+    result = { status: 'failed', summary: "Chrome isn't connected on this Mac." };
   } else {
     try {
       const out = await runBrowserSubAgent(`web-booking #${actionId}`, bookingPrompt(p), d.timeoutMs, {
