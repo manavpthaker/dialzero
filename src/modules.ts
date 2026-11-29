@@ -495,7 +495,6 @@ export const MODULES: ModuleSpec[] = [
       { key: 'ACTIONS_WEEKLY_CAP_USD', example: '400', description: 'Most real money actions may spend per week.' },
       { key: 'OFFER_TO_BOOK', example: 'off', description: 'on = an open task that is an appointment (a haircut, a dentist cleaning, a car service) gets one offer in the check-in: who (from your own calls, booking texts and emails, contacts), two open times from your calendar, and "Reply book it". "Book it" shows the plan and only your go runs it. off (default) = no offers; "book my haircut" still works any time.' },
       { key: 'OFFER_TO_BOOK_PARK_DAYS', example: '3', description: 'An offer left unanswered this many days is dropped quietly and never asked again.' },
-      { key: 'BOOK_WORK_HOURS', example: '9-17', description: 'Your weekday work hours: appointments are offered before or after them, and on weekends. none = no work hours (weekday daytimes too).' },
       { key: 'HOME_AREA_CODES', description: 'Optional comma list of area codes near home (e.g. 555,556): a place to book with outside them is never offered. Blank = no area-code check.' },
       { key: 'HOME_STATE', description: 'Optional two-letter state you live in; a place with an address in another state is never offered. Blank = read from your saved home address.' },
     ],

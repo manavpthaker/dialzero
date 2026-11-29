@@ -4,7 +4,7 @@
 //      booking texts and emails name, a place they said is their regular one, contacts whose name or company says what
 //      they are: "Sam Lee, Example Barber Shop"), else the owner is asked;
 //   2. when: 1-2 open windows in the next few days from their calendar (lib/book-windows.ts), inside the hours that
-//      kind of place sees people and outside their work hours (BOOK_WORK_HOURS);
+//      kind of place sees people and outside their work hours (DAY_PLAN_WORK_HOURS);
 //   3. how: a call errand, or the booking site when the provider books online (theCut, Booksy, OpenTable...).
 // The offer is a job waiting on the owner ("Book a haircut with Example Barber Shop? ... Reply book it, another time,
 // someone else, or I'll do it"), so it reaches them in the check-in and in "what are you working on?", never as a

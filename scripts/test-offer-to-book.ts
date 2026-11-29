@@ -14,7 +14,7 @@ process.env.ASSISTANT_PROFILE_PATH = join(tempRoot, 'no-profile.json');
 process.env.ACTIONS_ENABLED = 'true';
 process.env.USER_OWNER = '+12025550100';
 process.env.OFFER_TO_BOOK = 'on';
-for (const k of ['BOOK_WORK_HOURS', 'HOME_AREA_CODES', 'HOME_STATE', 'PHONE_OWNER_NUMBERS', 'GO_REPLY_MINUTES', 'OFFER_TO_BOOK_PARK_DAYS']) delete process.env[k];
+for (const k of ['DAY_PLAN_WORK_HOURS', 'HOME_AREA_CODES', 'HOME_STATE', 'PHONE_OWNER_NUMBERS', 'GO_REPLY_MINUTES', 'OFFER_TO_BOOK_PARK_DAYS']) delete process.env[k];
 
 await import('../src/tools/index.js');
 const { default: db, createTask, getTaskById, getJob, getAction, createErrand, updateErrand, addErrandEvent, logIMessage } = await import('../src/db.js');
@@ -93,8 +93,8 @@ try {
     assert.equal(kind('Book a hotel in Boston'), null);
     assert.ok(isBookableTask('Get a haircut'));
     assert.ok(!isBookableTask('Attend scheduled flu shots'));
-    assert.deepEqual(workHours({ BOOK_WORK_HOURS: '8:30-16' }), { start: 510, end: 960 });
-    assert.equal(workHours({ BOOK_WORK_HOURS: 'none' }), null);
+    assert.deepEqual(workHours({ DAY_PLAN_WORK_HOURS: '8:30-16' }), { start: 510, end: 960 });
+    assert.equal(workHours({ DAY_PLAN_WORK_HOURS: 'none' }), null);
   });
 
   await check('who: Sam at Example Barber, on the shop line (their own cell is a person\'s phone)', () => {

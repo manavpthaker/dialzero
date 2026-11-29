@@ -27,11 +27,12 @@ export interface BookKind {
 }
 
 /**
- * The owner's weekday work hours (BOOK_WORK_HOURS, "9-17" by default, "none" for no work hours): appointments go
- * before or after them on weekdays, and in two weekend blocks. Read each time so a change needs no restart.
+ * The owner's weekday work hours (DAY_PLAN_WORK_HOURS, the same setting the day plan uses: "9:00-17:00" by default,
+ * "none" for no work hours): appointments go before or after them on weekdays, and in two weekend blocks. Read each
+ * time so a change needs no restart.
  */
 export function workHours(env: NodeJS.ProcessEnv = process.env): { start: number; end: number } | null {
-  const raw = (env.BOOK_WORK_HOURS ?? '9-17').trim().toLowerCase();
+  const raw = (env.DAY_PLAN_WORK_HOURS ?? '9-17').trim().toLowerCase();
   if (!raw || raw === 'none' || raw === 'off') return null;
   const m = raw.match(/^(\d{1,2})(?::(\d{2}))?\s*-\s*(\d{1,2})(?::(\d{2}))?$/);
   if (!m) return { start: H(9), end: H(17) };
