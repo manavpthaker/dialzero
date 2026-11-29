@@ -34,6 +34,22 @@ The full, authoritative tour is in [`CLAUDE.md`](../CLAUDE.md). This is the shor
 The adapter sends them as one instruction string with the stable segment first, preserving
 a cacheable prefix for provider-side prompt caching.
 
+## The approval gate
+
+Anything that spends money or speaks for the owner is an `actions` row (`src/tools/actions.ts`); its executor runs
+only inside `confirm_action` / `executeAction`, never as a tool of its own.
+
+- **Who can say go:** only the owner's own live message, in their own words (`lib/turn-origin.ts`): never the
+  assistant's own runs (`systemAuthored`), another person, or quoted text. A keyword is not a yes, and a bare yes
+  answers only the one ask shown in that chat in the last `GO_REPLY_MINUTES` (`lib/go-context.ts`).
+- **Start or wait:** one policy, `lib/go-policy.ts#decideGo`, for every tool that can act on the owner's own ask
+  (send_now, call_now, do_online, book_online, email_errand) and for `propose_action` (an owner's "always" rule,
+  `src/act-rules.ts`). Money always waits for a one-time code (`lib/spend-confirm.ts`, `lib/approval-code.ts`);
+  a first message to someone new waits for a go.
+- **Undo:** texts and emails wait `SEND_HOLD_SECONDS` in `held_actions` (`src/held-sends.ts`); the owner's "undo" is
+  handled in `index.ts` before the model.
+- **Stop:** the owner's stop of one piece drops the thing it belongs to and its other pieces (`src/owner-stop.ts`).
+
 ## Persistence (`src/db.ts`, one SQLite file)
 
 - **facts + facts_fts** — atomic knowledge with FTS5 retrieval; preferences/decisions/
