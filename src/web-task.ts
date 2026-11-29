@@ -13,6 +13,7 @@
 //   - the bot's own idea → propose_action with executor `web_task`, and
 //     runWebTaskAction starts it on "go #action:N".
 
+import { spendRefusal } from './lib/spend-confirm.js';
 import { getBotName } from './config.js';
 import { tzAbbrev } from './lib/time.js';
 import {
@@ -303,6 +304,9 @@ export async function runWebTask(actionId: number, p: WebTaskPayload): Promise<W
   if (running.has(actionId)) return { status: 'in_progress', summary: 'already running' };
   // A closed item stops it before the browser opens (a restart's resume included).
   if (!stillWantedRun(actionId, p)) return { status: 'failed', summary: CLOSED_NOTE };
+  // Spend guard, on every run (a restart's resume included): a job that buys runs only on the owner's confirm code.
+  const spend = spendRefusal(getAction(actionId));
+  if (spend) { markActionFailed(actionId, spend); return { status: 'failed', summary: spend }; }
   running.add(actionId);
   const d = bookingDeps();
   const ref = `action:${actionId}`;
