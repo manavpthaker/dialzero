@@ -17,6 +17,9 @@ const sessionTabs = {
   has: (g: string) => sessionTabMap.has(g),
 };
 /** Is this tab one the group opened? */
+/** Browser actions that only look (the assistant's own runs may use these alone). */
+const BROWSER_LOOK = new Set(['navigate', 'snapshot', 'screenshot', 'scroll', 'extract_text', 'get_page_source', 'wait_for_selector', 'get_current_url', 'list_tabs', 'switch_tab']);
+
 export function ownsTab(groupKey: string, tabId: number): boolean { return ownedTabs.get(groupKey)?.has(tabId) ?? false; }
 /** The group's own tab now, if it has one. */
 export function groupTab(groupKey: string): number | undefined { return sessionTabs.get(groupKey); }
@@ -167,6 +170,12 @@ Logins: if the owner's password manager fills a login page, click its sign-in bu
       },
     },
     handler: async (input, context?: ToolContext) => {
+      // The assistant's own run (a schedule, a check-in, a follow-up) may look, never act, in the owner's signed-in
+      // Chrome: nothing outside the owner's own messages starts work. A website job or booking the owner approved runs
+      // its own scoped tools (group 'booking', src/tools/web-booking.ts; src/web-task.ts) under the browse guard.
+      if (context?.systemAuthored && context.groupKey !== 'booking' && !BROWSER_LOOK.has(String(input.action ?? ''))) {
+        return `Not run: "${String(input.action ?? '')}" acts in the owner's signed-in Chrome, and this is the assistant's own run, not the owner's message. Propose it (do_online) and wait for their go.`;
+      }
       if (!isBrowserConnected()) {
         console.log('[browser] tool called but extension not connected');
         return 'Chrome extension not connected — open Chrome on the Mac mini and ensure the Assistant Bridge extension is loaded.';

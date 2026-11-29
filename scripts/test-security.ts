@@ -141,6 +141,15 @@ try {
     assert.match(out, /Go\?/, 'proposed, not sent');
   });
 
+  await check("the assistant's own run may only look in Chrome, never click or type", async () => {
+    const { browserTools } = await import('../src/tools/browser.js');
+    const browser = browserTools.find((t) => t.definition.name === 'browser_action')!.handler;
+    for (const action of ['click', 'real_click', 'real_type', 'fill_input', 'submit_form', 'select_option', 'set_files']) {
+      assert.match(String(await browser({ action, target: 'Buy now' }, { groupKey: 'admin', userId: owner, currentMessage: '[Scheduled run]', systemAuthored: true })), /Not run: .*assistant's own run/, action);
+    }
+    assert.doesNotMatch(String(await browser({ action: 'extract_text' }, { groupKey: 'admin', userId: owner, currentMessage: '[Scheduled run]', systemAuthored: true })), /Not run/, 'looking is fine');
+  });
+
   await check('undo inside the window stops the send', async () => {
     const out = String(await sendNow.sendNowTools[0].handler({ owner_request: 'text Sam Lee the game moved to 5', channel: 'imessage', to: '+15555550111', text: 'Game moved to 5' }, { groupKey: 'admin', userId: owner, currentMessage: 'text Sam Lee the game moved to 5' }));
     assert.match(out, /^Sending to .* in 1s/);
