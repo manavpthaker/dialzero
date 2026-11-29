@@ -1,10 +1,12 @@
 // Shopping by text (`shop` key, core module): shop_search finds 3-5 products from pages the assistant read itself,
 // ranked by the person's taste, as a numbered list; shop_result saves, passes on, rechecks or compares them by number;
-// shop_taste keeps sizes, budgets and brands in the owner's own words.
+// shop_page reads one result's page for a cited line or an answer; shop_taste keeps sizes, budgets and brands in the
+// owner's own words.
 import { getOwner } from '../config.js';
 import { wrapUntrusted } from '../lib/untrusted.js';
-import { shopSearch } from '../shop-search.js';
-import { keepSearch, resultLine, shopMove, type ShopOp } from '../shop-results.js';
+import { shopSearch, siteOf } from '../shop-search.js';
+import { fetchAndRead } from '../page-reader.js';
+import { keepSearch, resultAt, resultLine, shopMove, type ShopOp } from '../shop-results.js';
 import { forgetTaste, ME, noteTaste, personFor, personKey, sizeCategory, tasteFor, tasteLine, type TasteKind } from '../taste.js';
 import type { ToolContext, ToolDef } from './index.js';
 
@@ -76,6 +78,28 @@ export const shopTools: ToolDef[] = [
       if (op !== 'compare' && op !== 'saved' && op !== 'recheck' && !isOwner(ctx)) return 'Only the owner can change their shortlist or taste.';
       const out = await shopMove({ group: ctx?.groupKey || 'admin', op, n: Number(input.n), reason: typeof input.reason === 'string' ? input.reason : null });
       return /^Your \d+ saved|^Only one saved/.test(out) ? `Saved results (data from store pages):\n${wrapUntrusted('page', out)}` : out;
+    },
+  },
+  {
+    definition: {
+      name: 'shop_page',
+      description: 'Read one shopping result\'s store page and say what it states about sizing, reviews, returns and price, each quoted from the page, or answer one question about it ("does it run small?", "free returns?"). Only when the owner asks. Pass n (the result number from the last list) or a product page url the owner sent.',
+      input_schema: {
+        type: 'object' as const,
+        properties: {
+          n: { type: 'number', description: 'The result number from the last list.' },
+          url: { type: 'string', description: 'A product page the owner sent, when it isn\'t a result.' },
+          question: { type: 'string', description: 'Their question about the page, if any.' },
+        },
+      },
+    },
+    handler: async (input, ctx) => {
+      const r = Number(input.n) > 0 ? resultAt(ctx?.groupKey || 'admin', Number(input.n)) : null;
+      const url = r?.item.link ?? (typeof input.url === 'string' ? input.url.trim() : '');
+      if (!url || !/^https:\/\//.test(url)) return Number(input.n) > 0 ? `There's no result ${input.n} in the last search.` : 'Give a result number or an https product page.';
+      const out = await fetchAndRead(url, typeof input.question === 'string' ? input.question : undefined);
+      if ('error' in out) return out.error;
+      return `From ${siteOf(url) || 'the page'}${r ? ` (${r.item.title.slice(0, 60)})` : ''}, quoted from the page:\n${wrapUntrusted('page', out.text)}`;
     },
   },
   {

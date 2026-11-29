@@ -189,7 +189,7 @@ await check('results by number: save, compare, not this with a reason, show agai
 });
 
 await check('taste by text: sizes and budgets in the owner\'s words; show; forget', async () => {
-  const t = (input: Record<string, unknown>, ctx: Record<string, unknown> = owner) => shopTools[2].handler(input, ctx as never).then(String);
+  const t = (input: Record<string, unknown>, ctx: Record<string, unknown> = owner) => shopTools[3].handler(input, ctx as never).then(String);
   assert.match(await t({ op: 'set_size', category: 'shoe', value: '10' }), /shoe 10/);
   assert.match(await t({ op: 'set_budget', category: 'top', value: '$90' }), /top \$90/);
   assert.match(await t({ op: 'set_size', for: 'Sam', category: 'top', value: 's' }), /^Sam's taste: sizes: shoe 11, top S/);
@@ -214,7 +214,7 @@ await check('forget covers shopping: a person\'s taste by name, and results and 
 
 await check('registered: shop on the core module', () => {
   assert.ok(MODULES.find((m) => m.id === 'core')!.tools!.includes('shop'));
-  assert.deepEqual(toolRegistry.shop.map((t) => t.definition.name), ['shop_search', 'shop_result', 'shop_taste']);
+  assert.deepEqual(toolRegistry.shop.map((t) => t.definition.name), ['shop_search', 'shop_result', 'shop_page', 'shop_taste']);
 });
 
 console.log(`\n${passed} passed`);
