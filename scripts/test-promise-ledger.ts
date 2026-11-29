@@ -86,6 +86,16 @@ await check('promise shape: statuses and other people\'s promises are not the ow
   assert.ok(rules.notAPromiseRow({ predicate: 'awaiting' }));
 });
 
+await check('the reflection\'s status rows are saved as facts, its real promises stay promises', () => {
+  const a = db.saveFact({ subject: 'Alex', predicate: 'haircut_plan', object: 'Wants a haircut Monday', fact_type: 'commitment', source: 'reflection' });
+  const b = db.saveFact({ subject: 'Pat', predicate: 'promised', object: 'Send Pat the budget', fact_type: 'commitment', source: 'reflection' });
+  const c = db.saveFact({ subject: 'Pat', predicate: 'status', object: 'Waiting on contract', fact_type: 'commitment', source: 'omi' });
+  assert.equal(raw.prepare('SELECT fact_type FROM facts WHERE id = ?').get(a).fact_type, 'fact');
+  assert.equal(raw.prepare('SELECT fact_type FROM facts WHERE id = ?').get(b).fact_type, 'commitment');
+  assert.equal(raw.prepare('SELECT fact_type FROM facts WHERE id = ?').get(c).fact_type, 'commitment', 'other sources unchanged');
+  raw.prepare('DELETE FROM facts').run();
+});
+
 const sent: Mail[] = [
   { id: 'm101', to: 'Pat Lee <pat@example.org>', subject: 'Re: Q1 plan', body: "Good talking.\nI'll send you the pricing deck tomorrow.\n\nOn Mon Pat wrote:\n> can you share pricing?" },
   { id: 'm102', to: 'Alex Rivera <alex@example.com>', subject: 'note to self', body: "I'll send myself this." },

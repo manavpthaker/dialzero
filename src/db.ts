@@ -10,6 +10,7 @@ import { randomUUID } from 'crypto';
 import { findCode, maskCode } from './lib/redact.js';
 import { rowMoved, rowSnoozed, type RowOpts, type RowWho } from './items/follow-hook.js';
 import { taskStillOpenSql } from './items/open-work.js';
+import { notAPromiseRow } from './lib/memory-rules.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // Tests and one-off verification can point Assistant at an isolated database.
@@ -2332,7 +2333,8 @@ export function saveFact(f: {
   if (!subject || !predicate) {
     throw new Error('saveFact: subject and predicate are required');
   }
-  const fact_type = f.fact_type || 'fact';
+  // The nightly reflection files statuses and worries as commitments; those stay, as plain facts (src/promise-ledger.ts).
+  const fact_type = f.fact_type === 'commitment' && f.source === 'reflection' && notAPromiseRow({ predicate }) ? 'fact' : (f.fact_type || 'fact');
   const mode = f.mode || (SUPERSEDE_FACT_TYPES.has(fact_type) ? 'supersede' : 'append');
 
   // Auto-bind: if the caller didn't pass a person_id, try to resolve the subject
