@@ -62,7 +62,7 @@ function load(): Map<Ref, Node> {
       kind: m ? LOOP_KIND[m[1]] ?? 'text' : 'errand', ask: j.ask, jobKind: j.kind, blocked: j.status === 'waiting_on_you', links });
   }
   for (const a of q<{ id: number; tool_name: string; kind: string; status: string; summary: string; proposed_at: string; errand_id: number | null }>(`SELECT id, tool_name, kind, status, summary, proposed_at, errand_id FROM actions WHERE ${unseen("'action:' || actions.id")}`)) {
-    const state: ItemState = a.status === 'proposed' ? 'needs_you' : ['confirmed', 'executing'].includes(a.status) ? 'working' : a.status === 'cancelled' ? 'dropped' : 'done';
+    const state: ItemState = a.status === 'proposed' ? 'needs_you' : ['held', 'confirmed', 'executing'].includes(a.status) ? 'working' : a.status === 'cancelled' ? 'dropped' : 'done';
     nodes.set(`action:${a.id}`, { ref: `action:${a.id}`, title: a.summary.replace(/^\p{Extended_Pictographic}️?\s*/u, ''), at: a.proposed_at, state, owner: 'assistant',
       kind: a.kind === 'booking' || a.tool_name === 'web_booking' ? 'booking' : 'errand', blocked: a.status === 'proposed', links: a.errand_id ? [`errand:${a.errand_id}`] : [] });
   }

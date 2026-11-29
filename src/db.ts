@@ -714,6 +714,9 @@ const schedulingMigrations = [
   )`,
   'CREATE INDEX IF NOT EXISTS idx_call_notes_phone ON call_notes(phone_key, at)',
   'ALTER TABLE actions ADD COLUMN errand_id INTEGER',
+  // When the owner was last shown this proposal (an edit shows it again): a bare "go" answers only a fresh ask
+  // in the same chat (src/lib/go-context.ts).
+  'ALTER TABLE actions ADD COLUMN shown_at TEXT',
   // Wake-up calls (src/wakeup.ts). One row per call the owner set: a one-off
   // (date) or a weekly recurrence (days). cycle_date is the local morning being
   // worked right now; last_done_date stops the same morning firing twice.
@@ -3698,7 +3701,8 @@ export function createTask(task: {
 // item (src/items/follow-hook.ts), so the one list follows whoever wrote the row.
 export const OPEN_TASK_STATUS = ['open', 'in_progress', 'waiting'];
 export const OPEN_JOB_STATUS = ['working', 'waiting_on_you', 'watching'];
-export const OPEN_ACTION_STATUS = ['proposed', 'confirmed', 'executing'];
+// 'held': a text or email in its undo window (src/held-sends.ts).
+export const OPEN_ACTION_STATUS = ['proposed', 'held', 'confirmed', 'executing'];
 export const OPEN_ERRAND_STATUS = ['active', 'waiting'];
 export const OPEN_LOOP_STATUS = ['open', 'drafted'];
 const rowStatusOf = (table: string, id: number) => (db.prepare(`SELECT status FROM ${table} WHERE id = ?`).get(id) as { status: string } | undefined)?.status;
@@ -4247,6 +4251,7 @@ export interface Action {
   created_by_group: string;
   last_surfaced_at: string | null;
   errand_id?: number | null;
+  shown_at?: string | null;
 }
 
 export function proposeAction(a: {
@@ -4634,7 +4639,7 @@ export function listRecentJobRows(sinceIso: string, limit = 20): JobRow[] {
 /** A running action stopped by the owner (cancelAction only covers proposals). */
 export function markActionStopped(id: number, why: string, o?: RowOpts): void {
   const from = rowStatusOf('actions', id);
-  db.prepare("UPDATE actions SET status = 'cancelled', error = ?, executed_at = datetime('now') WHERE id = ? AND status IN ('confirmed', 'executing')").run(why, id);
+  db.prepare("UPDATE actions SET status = 'cancelled', error = ?, executed_at = datetime('now') WHERE id = ? AND status IN ('held', 'confirmed', 'executing')").run(why, id);
   actionMoved(id, from, o);
 }
 

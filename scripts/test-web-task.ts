@@ -93,7 +93,10 @@ try {
     const someoneElse = String(await confirm.handler({ id }, { ...ctx, userId: 'not-the-owner', currentMessage: 'go' }));
     assert.match(someoneElse, /^Not run/);
     assert.equal(db.getAction(id)!.status, 'proposed');
-    await confirm.handler({ id }, { ...ctx, currentMessage: 'go' });
+    // Their reply comes a moment after they saw the ask (a bare go answers an ask shown before their message).
+    db.default.prepare("UPDATE actions SET proposed_at = datetime('now', '-1 minute') WHERE id = ?").run(id);
+    const said = String(await confirm.handler({ id }, { ...ctx, currentMessage: 'go' }));
+    assert.doesNotMatch(said, /^Not run/, said);
     await wt.lastWebTaskRun();
     assert.equal(db.getAction(id)!.status, 'failed');
     assert.match(told.at(-1)!.text, /^Stuck on .*phone-only/);

@@ -12,6 +12,9 @@ import { listRules, setRule, removeRule, describeRule, siteRuleRefusal, type Sit
 import { proposeAction, getAction } from '../db.js';
 import { checkActionsEnabled } from '../lib/spend-cap.js';
 import { ownerAskedForWebTask } from '../lib/owner-request.js';
+import { decideGo } from '../lib/go-policy.js';
+import { ownersOwnTurn } from '../lib/turn-origin.js';
+import { spendNote } from '../lib/spend-confirm.js';
 import { bookingDeps, looksLikeCardNumber, PAYMENT_FIELD } from '../web-booking.js';
 import { onePasswordReady, findLoginFor, loginSecrets, totpCode } from '../lib/onepassword.js';
 import { prepareWebTask, startWebTask, activeWebTaskRun, noteFillLoginTried, WEB_TASK_NOT_CONNECTED, type WebTaskPayload } from '../web-task.js';
@@ -103,7 +106,9 @@ After calling this, tell the owner the returned line in one short sentence (for 
         if (same.item.status === 'waiting_on_you') return answerItem(same.item.title, quote || payload.task);
         return `Already working on that (${same.item.title.replace(/\.$/, '')}). Tell them in one line; don't start another.`;
       }
-      if (quote && ownerAskedForWebTask(quote, context)) {
+      // The one go policy: the owner's own ask starts it, unless it spends money (then only their code does).
+      const staged = { tool_name: 'web_task', summary: prepared.summary, payload_json: JSON.stringify(prepared.payload) };
+      if (quote && ownerAskedForWebTask(quote, context) && decideGo({ tool: 'web_task', context, asked: true, staged }).run !== 'go') {
         const { id, done } = startWebTask(payload, prepared.summary, group);
         void done;
         linkFamilyRequest(quote, { type: 'action', id });
@@ -114,8 +119,10 @@ After calling this, tell the owner the returned line in one short sentence (for 
         payload_json: JSON.stringify(prepared.payload), estimated_cost_cents: null,
         reversible: false, category: 'web_task', created_by_group: group,
       });
-      const note = quote ? '(owner_request didn\'t match their recent messages, so this needs their "go".)\n' : '';
-      return note + proposalText(id, getAction(id)!.summary);
+      const row = getAction(id)!;
+      const spend = await spendNote(row, ownersOwnTurn(context));
+      const note = spend ? '' : quote ? '(owner_request didn\'t match their recent messages, so this needs their "go".)\n' : '';
+      return note + proposalText(id, row.summary) + (spend ? `\n${spend}` : '');
     },
   },
 ];

@@ -10,6 +10,9 @@ import { clipUntrusted } from '../lib/untrusted.js';
 import { afterStep, beforeStep, clickRefusal, pinSite, type Flags } from '../browse-guard.js';
 import { checkActionsEnabled } from '../lib/spend-cap.js';
 import { ownerAskedForBooking } from '../lib/owner-request.js';
+import { decideGo } from '../lib/go-policy.js';
+import { ownersOwnTurn } from '../lib/turn-origin.js';
+import { spendNote } from '../lib/spend-confirm.js';
 import { linkFamilyRequest } from '../family-requests.js';
 import { browserTools, quietCommandInGroupTab, releaseGroupTab } from './browser.js';
 import {
@@ -54,7 +57,9 @@ After calling this, tell the owner the returned line (for a proposal, DM the exa
       const group = context?.groupKey || 'admin';
       const quote = String(input.owner_request ?? '').trim();
       const payload = prepared.payload as unknown as BookingPayload;
-      if (quote && ownerAskedForBooking(quote, context)) {
+      // The one go policy: the owner's own ask starts it, unless it spends money (a deposit: then only their code does).
+      const staged = { tool_name: 'web_booking', summary: prepared.summary, payload_json: JSON.stringify(prepared.payload) };
+      if (quote && ownerAskedForBooking(quote, context) && decideGo({ tool: 'web_booking', context, asked: true, staged }).run !== 'go') {
         const { id, done } = startWebBooking(payload, prepared.summary, group);
         void done;
         linkFamilyRequest(quote, { type: 'action', id });
@@ -65,8 +70,10 @@ After calling this, tell the owner the returned line (for a proposal, DM the exa
         payload_json: JSON.stringify(prepared.payload), estimated_cost_cents: null,
         reversible: false, category: 'booking', created_by_group: group,
       });
-      const note = quote ? '(owner_request didn\'t match their recent messages, so this needs their "go".)\n' : '';
-      return note + dmFormat(id, getAction(id)!.summary);
+      const row = getAction(id)!;
+      const spend = await spendNote(row, ownersOwnTurn(context));
+      const note = spend ? '' : quote ? '(owner_request didn\'t match their recent messages, so this needs their "go".)\n' : '';
+      return note + dmFormat(id, row.summary) + (spend ? `\n${spend}` : '');
     },
   },
 ];

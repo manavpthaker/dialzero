@@ -9,6 +9,8 @@ import assert from 'node:assert/strict';
 const tempRoot = mkdtempSync(join(tmpdir(), 'assistant-send-now-'));
 process.env.ASSISTANT_DB_PATH = join(tempRoot, 'isolated.db');
 process.env.ACTIONS_ENABLED = 'true';
+// The undo window has its own tests (test:held-sends); here sends go at once, as before it existed.
+process.env.SEND_HOLD_SECONDS = '0';
 
 const db = await import('../src/db.js');
 // Load the registry first, as the app does; tools/errands.ts sits in an import
@@ -88,7 +90,20 @@ try {
     assert.equal(sent.length, 0);
   });
 
+  // Someone who wrote in (a text from them) is not a first message.
+  const wroteIn = (handle: string) => db.default.prepare("INSERT INTO imessage_log (chat_id, sender, direction, text, ts) VALUES (?, ?, 'in', 'hi', datetime('now'))").run(handle, handle);
+
+  await check('a typed send to someone who never wrote in comes back as a proposal for their go; nothing sent', async () => {
+    const before = sent.length;
+    const out = String(await handler({ owner_request: "Tell Priya Test I'm running 10 late", channel: 'imessage', person: 'Priya Test', text: 'Running 10 late, sorry!' }, ctx));
+    assert.match(out, /^Not sent yet: they have never written to the owner, so the first message waits for their go\./);
+    assert.match(out, /Go\?/);
+    assert.equal(sent.length, before);
+    db.default.prepare("UPDATE actions SET status = 'cancelled' WHERE status = 'proposed'").run();
+  });
+
   await check('sends a text: short reply, audit row done, duplicate refused', async () => {
+    wroteIn('+17325552177');
     const input = { owner_request: "Tell Priya Test I'm running 10 late", channel: 'imessage', person: 'Priya Test', text: 'Running 10 late, sorry!' };
     const out = String(await handler(input, ctx));
     assert.match(out, /^Sent to Priya Test: "Running 10 late, sorry!" \[action #\d+\]$/);
@@ -138,6 +153,7 @@ try {
 
   await check('sends an email via the email preparer', async () => {
     const m = 'email the landlord at landlord@example.com about the leak under the sink';
+    db.default.prepare("INSERT INTO email_extraction_log (message_id, sender, subject) VALUES ('m-1', 'Landlord <landlord@example.com>', 'Lease')").run();
     const out = String(await handler({ owner_request: 'email the landlord at landlord@example.com about the leak', channel: 'email', to: 'landlord@example.com', subject: 'Leak under the sink', body: 'Hi, the kitchen sink is leaking. Can someone come by?' }, { ...ctx, currentMessage: m }));
     assert.match(out, /^Emailed landlord@example\.com, subject "Leak under the sink"\. \[action #\d+\]$/);
     assert.equal(sent.at(-1)!.tool, 'send_email');
@@ -149,6 +165,7 @@ try {
       imessage: async () => { throw new Error('Messages app not running'); },
       email: async () => { throw new Error('unused'); },
     });
+    wroteIn('+17325552199');
     const out = String(await handler({ owner_request: msg, channel: 'imessage', to: '732-555-2199', text: 'On my way' }, ctx));
     assert.match(out, /Couldn't send to \+17325552199: Messages app not running/);
     const row = db.listRecentActions(10).find((a) => a.payload_json.includes('+17325552199'));

@@ -468,9 +468,12 @@ export const MODULES: ModuleSpec[] = [
     description: 'Lets the assistant text or email people for you, but only after you reply "go" to approve each one.',
     defaultEnabled: true,
     tools: ['actions', 'followup-tools'],
-    start: ['followups'],
+    start: ['followups', 'held-sends'],
     env: [
       { key: 'PROGRESS_UPDATES', example: 'false', description: 'true = text a progress line for every step while it works (noisy; off by default).' },
+      { key: 'SEND_HOLD_SECONDS', example: '60', description: 'A text or email you asked for (or said go to) waits this many seconds before it goes, so you can reply "undo" to stop it ("Sending to Sam in 60s, reply undo"). 0 = send at once, as before.' },
+      { key: 'GO_REPLY_MINUTES', example: '30', description: 'A bare "go" or "yes" approves a proposal only when it answers an ask shown in the same chat within this many minutes, and only one ask is open there. Older or two at once: it asks again, or asks which.' },
+      { key: 'APPROVAL_CODE_MINUTES', example: '30', description: 'Anything that spends money needs the one-time code the assistant texts you (never a plain "go"); the code works this many minutes, once, for that exact amount.' },
       { key: 'ACTIONS_ENABLED', example: 'true', featureSwitch: { defaultOn: true }, description: 'false = the assistant cannot propose or carry out any action.' },
       { key: 'ACTIONS_DAILY_CAP_USD', example: '100', description: 'Most real money actions may spend per day.' },
       { key: 'ACTIONS_WEEKLY_CAP_USD', example: '400', description: 'Most real money actions may spend per week.' },

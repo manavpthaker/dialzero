@@ -8,6 +8,7 @@ import { linkFamilyRequest } from '../family-requests.js';
 import type { ToolDef, ToolContext } from './index.js';
 import { proposeAction, getAction, getErrand, listErrands } from '../db.js';
 import { ownerAskedForCall } from '../lib/owner-request.js';
+import { decideGo } from '../lib/go-policy.js';
 import { toDialable, isFictionalNumber, isPhoneConfigured } from '../phone.js';
 import { checkActionsEnabled } from '../lib/spend-cap.js';
 import { prepareErrand, addErrandNote, extendErrand, cancelErrand, describeErrand, errandsEnabled, startCallNow, isOpenAt, nextOpenTime } from '../errands.js';
@@ -122,6 +123,10 @@ Use start_errand instead when it will take calling around or several tries over 
       if (!errandsEnabled() || !isPhoneConfigured()) return 'Phone calling is not set up on this machine.';
       if (!ownerAskedForCall(String(i.owner_request ?? ''), context)) {
         return 'Not calling: I can only skip the "go" step when owner_request is the owner\'s exact words asking for a call. Use propose_action with place_call instead.';
+      }
+      // A call that pays for something waits for the owner's confirm code (lib/spend-confirm.ts), never just their ask.
+      if (decideGo({ tool: 'place_call', context, asked: true, staged: { tool_name: 'place_call', summary: `Call ${i.name}: ${i.goal}`, payload_json: JSON.stringify({ goal: i.goal, share: i.share ?? '' }) } }).run === 'go') {
+        return 'Not calling yet: this call pays for something, so it needs the owner\'s confirm code. Use propose_action with place_call (with estimated_cost_cents); a code is texted to them and only that code starts it.';
       }
       const src = String(i.number_source ?? '').trim();
       if (!src) return 'Not calling: say where the number came from (number_source).';

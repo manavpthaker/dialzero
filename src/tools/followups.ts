@@ -5,6 +5,9 @@ import { getOwner } from '../config.js';
 import { proposeAction, getAction } from '../db.js';
 import { checkActionsEnabled } from '../lib/spend-cap.js';
 import { ownerAsked } from '../lib/owner-request.js';
+import { decideGo } from '../lib/go-policy.js';
+import { ownersOwnTurn } from '../lib/turn-origin.js';
+import { spendNote } from '../lib/spend-confirm.js';
 import { proposalText } from '../lib/proposal-text.js';
 import { FORBIDDEN_SHARE, looksLikeCardNumber } from '../web-booking.js';
 import { openWatch, startEmailThread } from '../followups.js';
@@ -61,7 +64,8 @@ Reply with one short line.`,
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.to)) return 'Not sent: "to" must be one email address.';
       if ((p.share && FORBIDDEN_SHARE.test(p.share)) || looksLikeCardNumber(`${p.share} ${p.body}`)) return 'Not sent: never share card, bank, ID or password details by email.';
       const quote = s('owner_request');
-      if (quote && isOwner(context) && ownerAsked(quote, context, EMAIL_WORDS)) {
+      const staged = { tool_name: 'email_errand', summary: `Email ${p.to} to ${p.goal}.`, payload_json: JSON.stringify(p) };
+      if (quote && isOwner(context) && ownerAsked(quote, context, EMAIL_WORDS) && decideGo({ tool: 'email_errand', context, asked: true, staged }).run !== 'go') {
         try {
           await startEmailThread(p);
         } catch (err) {
@@ -74,7 +78,9 @@ Reply with one short line.`,
         payload_json: JSON.stringify(p), estimated_cost_cents: null, reversible: false,
         category: 'email_errand', created_by_group: context?.groupKey || 'admin',
       });
-      return proposalText(id, getAction(id)!.summary);
+      const row = getAction(id)!;
+      const spend = await spendNote(row, ownersOwnTurn(context));
+      return proposalText(id, row.summary) + (spend ? `\n${spend}` : '');
     },
   },
 ];

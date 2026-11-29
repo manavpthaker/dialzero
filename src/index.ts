@@ -4,7 +4,7 @@ import { initUsers, resolveUser, isAllowed, getRedirectMessage } from './user-re
 import { initGroups, resolveGroup } from './group-resolver.js';
 import { runAgent, FAMILY_SILENT_RESPONSE } from './agent.js';
 import { detectMode } from './router.js';
-import db, { createAsyncTask, completeAsyncTask, failAsyncTask, setMemory } from './db.js';
+import db, { createAsyncTask, completeAsyncTask, failAsyncTask, setMemory, saveMessage } from './db.js';
 import { startStallWatch } from './lib/stall-watch.js';
 import { registerMcpTools } from './tools/index.js';
 import { startScheduler } from './scheduler.js';
@@ -117,6 +117,8 @@ async function main() {
     ['instacart-receipts', startInstacartReceipts],
     // Follow-ups after "done" and email threads with companies, until settled.
     ['followups', startFollowups],
+    // Texts and emails still in their undo window when the assistant restarted: due soon → sent, later → dropped and said.
+    ['held-sends', () => { void import('./held-sends.js').then((m) => m.startHeldSweep()).catch((err) => console.error('[held-sends] start:', err)); }],
     // Calls/jobs the owner approved for the Family chat: post results back there.
     ['family-requests', startFamilyRequests],
     // Health watchdog: texts once, with the fix, when something stays broken 30 minutes.
@@ -205,6 +207,19 @@ async function main() {
       const { takeAskAnswer } = await import('./call-safety-net.js');
       const asked = takeAskAnswer(text);
       if (asked) { await sendMessage(remoteJid, `📞 Got it, telling ${asked.who}.`); return; }
+    }
+
+    // "undo" while a text or email is in its undo window (src/held-sends.ts): stopped here, in code, before the model,
+    // so it's instant and nothing the model reads can talk it out of it.
+    if (group.key === 'admin' && user.role === 'admin' && text.trim()) {
+      const { undoFromText } = await import('./held-sends.js');
+      const undone = undoFromText(text);
+      if (undone) {
+        saveMessage(group.key, user.id, 'user', text);
+        saveMessage(group.key, 'assistant', 'assistant', undone);
+        await sendMessage(remoteJid, undone);
+        return;
+      }
     }
 
     // Everything below is work a human is actively waiting on, so it runs in the

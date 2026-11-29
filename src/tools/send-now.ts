@@ -17,6 +17,9 @@ import db from '../db.js';
 import { checkActionsEnabled } from '../lib/spend-cap.js';
 import { ownerAsked } from '../lib/owner-request.js';
 import { prepareSendEmail, prepareSendIMessage, runSendEmail, runSendIMessage } from './outbound-send.js';
+import { decideGo } from '../lib/go-policy.js';
+import { proposalText } from '../lib/proposal-text.js';
+import { heldDuplicate, heldLine, holdThenRun } from '../held-sends.js';
 
 export const SEND_WORDS = /\b(te?xt|tex|texting|tell|message|msg|e-?mail|reply|respond|send|ask|shoot)\b|\blet\b[^.?!]{1,40}\bknow\b/i;
 
@@ -79,7 +82,7 @@ export const sendNowTools: ToolDef[] = [
   {
     definition: {
       name: 'send_now',
-      description: `Text or email someone RIGHT NOW because the owner asked for it themselves ("tell Priya I'm running 10 late", "email the landlord about the leak", "reply to Sam that Thursday works"). No "go" needed: their message is the approval. Write the message as the owner, in their voice, not as an assistant. Reply with the one line this returns.
+      description: `Text or email someone RIGHT NOW because the owner asked for it themselves ("tell Priya I'm running 10 late", "email the landlord about the leak", "reply to Sam that Thursday works"). No "go" needed: their message is the approval. It waits a short undo window first (SEND_HOLD_SECONDS, default 60): tell them "Sending to Sam in 60s: '…'. Reply undo to stop it." A first message to someone who has never written to them comes back as a proposal for their go instead. Write the message as the owner, in their voice, not as an assistant. Reply with the one line this returns.
 Requirements, or it refuses:
 - owner_request: their exact words asking for the message, copied from their message (this message or one in the last 30 minutes).
 - A recipient: "person" (a name in people), "person_id", or "to" (a phone/email for imessage; email addresses for email). If it comes back asking which person or which number, ask them that one question.
@@ -124,6 +127,20 @@ Use propose_action with send_imessage / send_email instead when the message is Y
 
       const payloadJson = JSON.stringify(prepared.payload);
       if (recentDuplicate(toolName, payloadJson)) return 'Already sent that exact message in the last 10 minutes; not sending it again.';
+      if (heldDuplicate(toolName, payloadJson)) return 'That exact message is already waiting to send; not holding a second copy.';
+
+      // The one go policy (lib/go-policy.ts): the owner's own ask, but a first message to someone who never wrote to
+      // them waits for their go, and anything else goes after its undo window.
+      const p0 = prepared.payload;
+      const to = (Array.isArray(p0.to) ? p0.to : [p0.to]).filter((t): t is string => typeof t === 'string' && !!t.trim());
+      const decision = decideGo({ tool: toolName, context, asked: true, to, personId: Number(p0.person_id) || null });
+      if (decision.run === 'go') {
+        const pid = proposeAction({
+          kind: 'message', tool_name: toolName, summary: prepared.summary, payload_json: payloadJson,
+          estimated_cost_cents: null, reversible: false, category: 'owner_request', created_by_group: context?.groupKey || 'admin',
+        });
+        return `Not sent yet: ${decision.line}.\n${proposalText(pid, prepared.summary)}`;
+      }
 
       const id = proposeAction({
         kind: 'message',
@@ -135,10 +152,16 @@ Use propose_action with send_imessage / send_email instead when the message is Y
         category: 'owner_request',
         created_by_group: context?.groupKey || 'admin',
       });
-      confirmAction(id);
-      markActionExecuting(id);
       const p = prepared.payload;
       const who = String(p.name ?? '') || (p.person_id ? getPersonById(Number(p.person_id))?.name : '') || (Array.isArray(p.to) ? p.to.join(', ') : String(p.to ?? ''));
+      if (decision.run === 'hold') {
+        const label = `Sending to ${who}`;
+        holdThenRun(id, label, decision.ms, (a) => senders[channel](a), Date.now(), decision.kind);
+        const preview = channel === 'email' ? `email "${short(String(p.subject ?? ''), 60)}"` : `"${short(String(p.text ?? ''), 80)}"`;
+        return heldLine(id, label, preview, decision.ms);
+      }
+      confirmAction(id);
+      markActionExecuting(id);
       try {
         const result = await senders[channel](getAction(id)!);
         markActionDone(id, result);
