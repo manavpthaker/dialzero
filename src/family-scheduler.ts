@@ -78,6 +78,8 @@ export interface FamilySchedulerDataSource {
   listOpenFamilyItems(query: FamilyListQuery): MaybePromise<FamilyListItem[]>;
   listOpenFamilyCoordinationNotes(query: FamilyCoordinationQuery): MaybePromise<FamilyCoordinationNote[]>;
   getFamilyWeather?(location: string): MaybePromise<FamilyWeatherSummary | null>;
+  /** Tonight's dinner and what to thaw, when a meal plan covers the day (src/meal-plan.ts). */
+  getFamilyDinner?(date: string): string | null;
 }
 
 export interface FamilySchedulerMemory {
@@ -102,6 +104,8 @@ export interface FamilyDailySnapshot {
   items: FamilyListItem[];
   coordinationNotes: FamilyCoordinationNote[];
   weather?: FamilyWeatherSummary | null;
+  /** Tonight's dinner and what to thaw, when a meal plan covers the day. */
+  dinner?: string | null;
 }
 
 export interface FamilyWeeklySnapshot {
@@ -303,6 +307,8 @@ export function formatFamilyDailyUpdate(snapshot: FamilyDailySnapshot): string {
   const lines = [`Family — ${displayDate(snapshot.date, { weekday: 'long', month: 'short', day: 'numeric' })}`];
   const weather = oneLine(snapshot.weather?.summary, 120);
   if (weather) lines.push(`Weather: ${weather}`);
+  const dinner = oneLine(snapshot.dinner, 200);
+  if (dinner) lines.push(dinner);
 
   const events = sortedEvents(snapshot.events);
   appendSection(lines, 'Calendar', cappedLines(events, DAILY_EVENT_LIMIT, formatEvent));
@@ -325,7 +331,7 @@ export function formatFamilyDailyUpdate(snapshot: FamilyDailySnapshot): string {
   const notes = sortedNotes(snapshot.coordinationNotes);
   appendSection(lines, 'Needs coordination', cappedLines(notes, DAILY_NOTE_LIMIT, (note) => oneLine(note.text)));
 
-  if (lines.length === 1 || (lines.length === 2 && weather)) {
+  if (lines.length === 1 || (lines.length === 2 && (weather || dinner)) || (lines.length === 3 && weather && dinner)) {
     lines.push('', 'Nothing on the Family calendar or lists needs attention today.');
   }
   return lines.join('\n');
@@ -417,7 +423,13 @@ async function loadDailySnapshot(deps: FamilySchedulerDependencies, at: Date): P
       (deps.logger ?? console).warn('[FamilyScheduler] Optional weather lookup failed:', err);
     }
   }
-  return { date, events, items, coordinationNotes, weather };
+  let dinner: string | null = null;
+  try {
+    dinner = deps.data.getFamilyDinner?.(date) ?? null;
+  } catch (err) {
+    (deps.logger ?? console).warn('[FamilyScheduler] Optional dinner lookup failed:', err);
+  }
+  return { date, events, items, coordinationNotes, weather, dinner };
 }
 
 async function loadWeeklySnapshot(deps: FamilySchedulerDependencies, at: Date): Promise<FamilyWeeklySnapshot> {

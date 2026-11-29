@@ -6,6 +6,9 @@ import {
   setMemory,
 } from './db.js';
 import { sendMessage } from './channels/imessage.js';
+import { isModuleOn } from './modules.js';
+import { parseBoolEnv } from './lib/env.js';
+import { tonightLine } from './meal-plan.js';
 import {
   FAMILY_GROUP_KEY,
   startFamilyScheduler,
@@ -189,6 +192,8 @@ export function createFamilySchedulerDependencies(): FamilySchedulerDependencies
         }));
       },
       getFamilyWeather: getFamilyWeatherSummary,
+      // Only with the meals module on and a plan covering the day; MEAL_PLAN_FAMILY_LINE=off hides it.
+      getFamilyDinner: (date) => (isModuleOn('meals') && parseBoolEnv('MEAL_PLAN_FAMILY_LINE', true) ? tonightLine(date) : null),
     },
     memory: {
       get: (groupId, key) => {

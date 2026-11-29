@@ -702,6 +702,20 @@ export const MODULES: ModuleSpec[] = [
     deps: [],
   },
   {
+    id: 'meals',
+    title: 'Meal plans',
+    description: 'Plans a month of dinners with priced grocery trips, puts one trip at a time on the Groceries list, and can fill your Instacart carts for it (you check out yourself).',
+    defaultEnabled: false,
+    tools: ['meals'],
+    env: [
+      { key: 'MEAL_PLAN_SERVINGS', example: '4', description: 'How many people dinners are for, to start with. Change it later by text ("plan for 2").' },
+      { key: 'MEAL_PLAN_STORE', description: 'The store the weekly trips are for, to start with (blank = the first of INSTACART_STORES, else none). Change it later by text.' },
+      { key: 'MEAL_PLAN_SHOP_DAY', example: 'sat', description: 'Shopping day to start with (sun, mon, ... sat). Change it later by text.' },
+      { key: 'MEAL_PLAN_FAMILY_LINE', example: 'on', description: 'off = the daily Family update no longer says tonight\'s dinner and what to thaw. Only shows once a meal plan covers the day.' },
+    ],
+    deps: [],
+  },
+  {
     id: 'builder',
     title: 'Builder extras',
     description: 'For programmers: lets the assistant work in your code folders, check GitHub, search LinkedIn and read Notion.',
