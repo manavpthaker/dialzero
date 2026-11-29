@@ -141,6 +141,8 @@
     "test:proof-before-promises": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-proof-before-promises.ts",
     "test:instacart-trips": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-instacart-trips.ts",
     "test:instacart-receipts": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-instacart-receipts.ts",
+    "test:meal-plans": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-meal-plans.ts",
+    "test:meal-groceries": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-meal-groceries.ts",
     "test:personal-prep": "tsx scripts/test-personal-prep.ts",
     "test:travel": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-travel.ts",
     "test:day-fit": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-day-fit.ts",

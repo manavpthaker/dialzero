@@ -67,7 +67,7 @@ export const instacartCartTools: ToolDef[] = [
   {
     definition: {
       name: 'instacart_cart',
-      description: `Put groceries in the owner's Instacart cart in their Chrome, stopping before checkout (they check out themselves). USE WHEN they say "put X on Instacart", "add the groceries to my cart", "order the grocery list" (you only fill the cart; you never place the order, so never say a payment or approval is coming). Call it ONCE: from_family_list with no store fills one cart per store on the list in a single job. items = what to add (with quantities if given), or from_family_list true to use the open items on the Family Groceries list. owner_request = their exact words (or the exact words of a Family request they approved), so it runs now. The result (added / not found / subtotal) comes back by text.`,
+      description: `Put groceries in the owner's Instacart cart in their Chrome, stopping before checkout (they check out themselves). USE WHEN they say "put X on Instacart", "add the groceries to my cart", "order the grocery list" (you only fill the cart; you never place the order, so never say a payment or approval is coming). Call it ONCE: from_family_list with no store fills one cart per store on the list in a single job. items = what to add (with quantities if given), or from_family_list true to use the open items on the Family Groceries list, or next_trip true to take the meal plan's next trip (it goes on Groceries first). owner_request = their exact words (or the exact words of a Family request they approved), so it runs now. The result (added / not found / subtotal) comes back by text.`,
       input_schema: {
         type: 'object' as const,
         properties: {
@@ -76,6 +76,7 @@ export const instacartCartTools: ToolDef[] = [
           from_family_list: { type: 'boolean', description: 'Use the open items on the Family Groceries list.' },
           store: { type: 'string', description: 'Store name if they named one, e.g. "the corner market". With from_family_list it takes only that store\'s lines.' },
           notes: { type: 'string', description: 'Anything else they said, e.g. "organic if it\'s not much more".' },
+          next_trip: { type: 'boolean', description: "The meal plan's next trip: it goes on Groceries, then one cart per store." },
         },
       },
     },
@@ -83,6 +84,13 @@ export const instacartCartTools: ToolDef[] = [
       let items = Array.isArray(input.items) ? input.items.map((x) => String(x).trim()).filter(Boolean) : [];
       const store = typeof input.store === 'string' && input.store.trim() ? input.store.trim() : undefined;
       const notes = typeof input.notes === 'string' && input.notes.trim() ? input.notes.trim() : undefined;
+      if (input.next_trip === true) {
+        // The meal plan's next trip goes on Groceries first, so the cart and the list agree.
+        const { nextTripForCart } = await import('../meal-groceries.js');
+        const next = nextTripForCart();
+        if ('error' in next) return next.error;
+        return buildCartsForTrip(next.date, next.stores, input, context, notes);
+      }
       let cartStore = store;
       if (input.from_family_list === true) {
         const trips = tripsToFill(groceryTrips(openGroceryLines()), store);
@@ -99,6 +107,25 @@ export const instacartCartTools: ToolDef[] = [
     },
   },
 ];
+
+/** The carts for one trip day: that day's Groceries lines at its stores, plus lines with no store. */
+export function cartsForTrip(date: string, stores: string[], now = new Date()): GroceryTrip[] {
+  const wanted = new Set(stores.map((s) => s.toLowerCase()));
+  return tripsToFill(groceryTrips(openGroceryLines(now, date)).filter((t) => !t.store || !wanted.size || wanted.has(t.store.toLowerCase())));
+}
+
+/**
+ * The meal plan's trip into Instacart carts, one job, through the same do_online path (the owner's
+ * own words start it; carts only, the owner places the order).
+ */
+export async function buildCartsForTrip(date: string, stores: string[], input: Record<string, unknown>, context: ToolContext | undefined, notes?: string): Promise<string> {
+  const trips = cartsForTrip(date, stores);
+  if (!trips.length) return 'Nothing left to add for this trip.';
+  if (trips.some((t) => t.items.length > 60)) return 'That is more than 60 items for one store; split it.';
+  if (openItems().some((i) => i.key.startsWith('job:') && i.status === 'working' && /instacart/i.test(i.title))) return 'Already building the Instacart carts.';
+  const task = trips.length > 1 ? instacartTripsTask(trips, notes) : instacartTask(trips[0].items, trips[0].store ?? undefined, notes);
+  return startCart(input, context, task);
+}
 
 /** A cart job left waiting on an old answer would take this request as its answer, and may carry an old checkout. */
 export function closeWaitingCartJobs(): number {
