@@ -125,7 +125,7 @@ Your personal files (`.env`, `config/profile.json`, your own `context/` files an
 | (a second phone number) | Optional: extra numbers that just forward calls (with the real caller ID) and texts to your cell. |
 | "Fill out this form in the Pages app" | Works the whole Mac, not just Chrome, for things outside the browser. One "go" covers the whole task, and if it runs out of steps it tells you what's done and what isn't. |
 | "Wake me up at 6:45" | Calls you and keeps you talking until you're actually awake, then goes through your day with you (calendar, clashes, what's due, what's waiting on you) and ends with a plan. |
-| "Hey Siri, ask Assistant what's next" (whatever you named it) | Answers out loud from your iPhone, no Messages needed ([docs/VOICE.md](docs/VOICE.md)). |
+| "Hey Siri, ask Juno what's next" (whatever you named it) | Answers out loud from your iPhone, no Messages needed ([docs/VOICE.md](docs/VOICE.md)). |
 | "What did Sam and I talk about on Aug 12?" | Searches your texts by person (every number and email it has for them) and by date. |
 | "What did the plumber say about the leak?" | Searches its own record of your threads, your chats with it, calls, website jobs and Omi conversations, not just what it saved as facts, and quotes what it finds. Codes and passwords are never kept; family-chat texts never go in. Meaning search is optional (`MEMORY_EMBED_MODEL`, off by default). |
 | "What day is 12/6?" / "next Friday" | Works the date out instead of guessing. |
