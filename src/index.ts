@@ -335,6 +335,7 @@ async function main() {
   const gated: Array<[string, () => void]> = [
     ['scheduler', startScheduler],
     ['checkins', startCheckins],                   // the two daily check-ins (src/checkins.ts)
+    ['clash-fix', () => { void import('./clash-fix.js').then((m) => m.startClashLines()).catch((err) => console.error('[clash-fix] start:', err)); }], // calendar clashes + their fix into the check-ins; DAY_PLAN_CLASH_LINES
     ['heartbeat', startHeartbeat],                 // proactive 30-min check-ins
     ['journal', startJournal],                     // also gated by JOURNAL_ENABLED
     ['brain-pulse', startBrainPulse],

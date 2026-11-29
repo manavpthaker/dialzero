@@ -1,5 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { calendarTools } from './calendar.js';
+import { dayPlanTools } from './day-plan.js';
 import { githubTools } from './github.js';
 import { webTools } from './web.js';
 import { linkedinTools } from './linkedin.js';
@@ -96,6 +97,7 @@ export interface ToolDef {
 
 export const toolRegistry: Record<string, ToolDef[]> = {
   calendar: calendarTools,
+  'day-plan': dayPlanTools,
   github: githubTools,
   web: [...webTools, ...researchTools, ...travelTools],
   linkedin: linkedinTools,

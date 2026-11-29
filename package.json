@@ -143,6 +143,11 @@
     "test:instacart-receipts": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-instacart-receipts.ts",
     "test:personal-prep": "tsx scripts/test-personal-prep.ts",
     "test:travel": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-travel.ts",
+    "test:day-fit": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-day-fit.ts",
+    "test:day-fit-context": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-day-fit-context.ts",
+    "test:clash-fix": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-clash-fix.ts",
+    "test:agenda-moves": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-agenda-moves.ts",
+    "test:loop-moves": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-loop-moves.ts",
     "texts:loops": "tsx scripts/text-loops-review.ts",
     "omi-live": "tsx scripts/omi-live.ts",
     "omi:reread": "tsx scripts/omi-reread.ts"

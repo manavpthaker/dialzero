@@ -16,6 +16,7 @@ import { FAMILY_TURN_MANIFEST_TOOL } from './family-turn-manifest.js';
 import { getRecentCheckinMeta, getRecentCheckin } from './checkins.js';
 import { getRecentDetails } from './cos-outbound.js';
 import { healthBlock } from './capability-health.js';
+import { clashFixBlock } from './clash-fix.js';
 import { dateMath } from './memory/date-math.js';
 import { pagesForMessage, renderPage } from './context-pages.js';
 import { thingsFor } from './context-things.js';
@@ -723,6 +724,8 @@ export function loadSystemBlocks(
   // What the daily checks found broken (capability-health.ts), so a reply that depends on it says so first.
   const health = !isSharedAudience && user.tone === 'direct' ? healthBlock() : '';
   if (health) dynamicParts.push(health);
+  // Today's and tomorrow's calendar clashes, each with the move to offer (src/clash-fix.ts, plain code).
+  if (!isSharedAudience && user.tone === 'direct') { try { const c = clashFixBlock(); if (c) dynamicParts.push(c); } catch { /* calendar unavailable */ } }
   // The page for who or what this is about (src/context-pages.ts), the projects and playbooks (src/context-things.ts),
   // and "text mom" → who that is and what's live with them (src/person-context.ts). Pages hold what Omi heard, so
   // they (and the projects and playbooks) come in only in the owner's own chat.
