@@ -160,6 +160,8 @@ await check('meal tools: settings by text, every tool there, owner-neutral wordi
   const names = mealPlanTools.map((t) => t.definition.name);
   for (const n of ['meal_plan_build', 'meal_plan_swap', 'meal_plan_to_groceries', 'meal_prep', 'meal_groceries', 'meal_recipe_add', 'meal_on_hand']) assert.ok(names.includes(n), n);
   for (const t of mealPlanTools) assert.doesNotMatch(JSON.stringify(t.definition), /\b(he|his|him)\b/i, `${t.definition.name} says the owner, not he`);
+  assert.match(String(await tool('meal_groceries').handler({ action: 'have', item: 'rice' }, { groupKey: 'admin', userId: 'owner', systemAuthored: true } as never)), /Only the owner/, 'the assistant\'s own run never changes the shared list');
+  assert.match(String(await tool('meal_plan_to_groceries').handler({ month: '2026-12' })), /Only the owner/);
   const what = String(await tool('meal_groceries').handler({ action: 'what_we_have' }));
   assert.match(what, /Assumed on hand/);
 });

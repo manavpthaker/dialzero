@@ -2,7 +2,11 @@
 // src/meal-plan.ts and makes no model calls. Nothing here buys anything: a trip goes on the
 // Family Groceries list, and instacart_cart (next_trip) only fills carts and stops before checkout.
 
-import type { ToolDef } from './index.js';
+import type { ToolDef, ToolContext } from './index.js';
+import { ownersOwnTurn } from '../lib/turn-origin.js';
+
+/** The Family Groceries list is shared: only the owner's own live message changes it from here. */
+const NOT_OWNER = 'Only the owner\'s own message can change the Groceries list.';
 import {
   addGroceryLines,
   addOnHand,
@@ -274,7 +278,8 @@ export const mealPlanTools: ToolDef[] = [
         required: ['month'],
       },
     },
-    handler: async (input) => {
+    handler: async (input, context?: ToolContext) => {
+      if (!ownersOwnTurn(context)) return NOT_OWNER;
       const also = Array.isArray(input.also) ? input.also.map(String) : [];
       if (also.length && !input.date) {
         const added = addGroceryLines(also);
@@ -489,7 +494,8 @@ export const mealPlanTools: ToolDef[] = [
         required: ['action'],
       },
     },
-    handler: async (input) => {
+    handler: async (input, context?: ToolContext) => {
+      if (input.action !== 'what_we_have' && !ownersOwnTurn(context)) return NOT_OWNER;
       const item = typeof input.item === 'string' ? input.item.trim() : '';
       const opts = { ...(typeof input.date === 'string' ? { date: input.date } : {}), ...(typeof input.store === 'string' ? { store: input.store } : {}) };
       switch (input.action) {
