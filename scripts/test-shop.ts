@@ -212,9 +212,10 @@ await check('forget covers shopping: a person\'s taste by name, and results and 
   assert.equal(results.compareSaved('admin').includes('Flannel Overshirt'), false);
 });
 
-await check('registered: shop on the core module', () => {
+await check('registered: shop on the core module, the cart add on web-booking (the owner\'s Chrome)', () => {
   assert.ok(MODULES.find((m) => m.id === 'core')!.tools!.includes('shop'));
   assert.deepEqual(toolRegistry.shop.map((t) => t.definition.name), ['shop_search', 'shop_result', 'shop_page', 'shop_taste']);
+  assert.ok(toolRegistry['web-booking'].some((t) => t.definition.name === 'shop_add_to_cart'));
 });
 
 console.log(`\n${passed} passed`);

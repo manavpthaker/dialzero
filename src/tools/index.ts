@@ -21,7 +21,7 @@ import { sendNowTools } from './send-now.js';
 import { webBookingTools, bookingBrowserTools } from './web-booking.js';
 import { instacartCartTools } from './instacart-cart.js';
 import { mealPlanTools } from './meal-plans.js';
-import { shopTools } from './shop.js';
+import { shopTools, shopCartTools } from './shop.js';
 import { researchTools } from './research.js';
 import { travelTools } from './travel.js';
 import { webTaskTools, checkDownloadsTool, enterOwnerCodeTool, openSignInLinkTool, desktopTool, fillLoginTool, fill2faTool } from './web-task.js';
@@ -117,7 +117,7 @@ export const toolRegistry: Record<string, ToolDef[]> = {
   // Split by feature module (src/modules.ts) so each can be switched off alone.
   actions: [...actionTools, ...sendNowTools, ...jobTools, ...itemSearchTools, ...followupTools, ...familyRequestOwnerTools],
   errands: [...errandTools, ...wakeUpTools, ...receptionTools],
-  'web-booking': [...webBookingTools, ...webTaskTools, ...instacartCartTools, ...rideTools],
+  'web-booking': [...webBookingTools, ...webTaskTools, ...instacartCartTools, ...rideTools, ...shopCartTools],
   // A month of dinners and grocery trips (src/meal-plan.ts): owner admin/DM only, no model calls, buys nothing.
   meals: mealPlanTools,
   // Shopping by text: results read from store pages, taste, the shortlist (src/tools/shop.ts).

@@ -152,6 +152,7 @@
     "test:loop-moves": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-loop-moves.ts",
     "test:shop": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-shop.ts",
     "test:page-reader": "tsx scripts/test-page-reader.ts",
+    "test:shop-cart": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-shop-cart.ts",
     "texts:loops": "tsx scripts/text-loops-review.ts",
     "omi-live": "tsx scripts/omi-live.ts",
     "omi:reread": "tsx scripts/omi-reread.ts"
