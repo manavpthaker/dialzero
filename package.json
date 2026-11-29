@@ -150,6 +150,7 @@
     "test:clash-fix": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-clash-fix.ts",
     "test:agenda-moves": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-agenda-moves.ts",
     "test:loop-moves": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-loop-moves.ts",
+    "test:shop": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-shop.ts",
     "texts:loops": "tsx scripts/text-loops-review.ts",
     "omi-live": "tsx scripts/omi-live.ts",
     "omi:reread": "tsx scripts/omi-reread.ts"

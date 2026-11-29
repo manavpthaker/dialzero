@@ -15,6 +15,8 @@
 //                list never rebuilds it; its search index rows and vectors (src/items/search.ts) and its bank-alert
 //                proofs and its lines in the live ingest log go; evidence, item_episodes links and ingest log lines of a forgotten
 //                record entry go (src/items/store.ts)
+//   shopping     taste entries kept for a person by that name or carrying the words (src/taste.ts), and shop results
+//                and saved results that carry them (src/shop-results.ts)
 //   rules        learned rules that name the words (src/items/clear.ts): a stopped source and its strikes, the block
 //                log's lines, the own-mistakes rows; and the strikes and mistakes of the items forgotten above
 //   meals        saved dinners and ingredients that carry the words (src/meal-plan.ts), their ratings, the plan nights
@@ -27,7 +29,7 @@ import { ensureStatements } from './statements.js';
 import { markForgotten } from './forgotten.js';
 
 export interface ForgetAsk { factIds?: number[]; subject?: string; phrase?: string }
-export interface ForgetPlan { factIds: number[]; statementIds: number[]; episodeIds: string[]; episodeRefs: string[]; pageIds: number[]; thingIds: number[]; identityKeys: string[]; itemIds?: string[]; ruleKeys?: string[]; planKeys?: string[]; mealKeys?: string[]; preview: string[] }
+export interface ForgetPlan { factIds: number[]; statementIds: number[]; episodeIds: string[]; episodeRefs: string[]; pageIds: number[]; thingIds: number[]; identityKeys: string[]; itemIds?: string[]; ruleKeys?: string[]; planKeys?: string[]; mealKeys?: string[]; shopKeys?: string[]; preview: string[] }
 
 const MIN_PHRASE = 3;
 const pageTable = () => hasTable('context_pages');
@@ -77,12 +79,13 @@ export function forgetPlan(ask: ForgetAsk): ForgetPlan {
   const ruleKeys = rulesFor(subject, phrase);
   const planKeys = planFor(subject, phrase);
   const mealKeys = mealsFor(subject, phrase);
+  const shopKeys = shopFor(subject, phrase);
   const preview = [
     ...idKeys.filter((k) => k.startsWith('node:')).map((k) => `person or company record ${k.slice(5)}`),
     ...facts.slice(0, 15).map((f) => `fact #${f.id} ${f.subject} ${f.predicate}: ${f.object}`),
     ...eps.slice(0, 10).map((e) => `record ${e.source_ref}: ${e.head}`),
   ];
-  return { factIds, statementIds: [...statementIds], episodeIds, episodeRefs: eps.map((e) => e.source_ref), pageIds, thingIds, identityKeys: idKeys, itemIds, ruleKeys, planKeys, mealKeys, preview };
+  return { factIds, statementIds: [...statementIds], episodeIds, episodeRefs: eps.map((e) => e.source_ref), pageIds, thingIds, identityKeys: idKeys, itemIds, ruleKeys, planKeys, mealKeys, shopKeys, preview };
 }
 
 /** Learned-rule rows that name the words: 'rule:<type>\t<id>' (a source rule), 'log:<id>' (a block-log line), 'mistake:<id>',
@@ -126,6 +129,19 @@ function mealsFor(subject: string, phrase: string): string[] {
   return [...out];
 }
 
+/** Shopping rows that name the words: 'taste:<id>', 'search:<id>', 'saved:<id>'. A person's taste by their name goes whole. */
+function shopFor(subject: string, phrase: string): string[] {
+  const out = new Set<string>();
+  const who = subject ? nameNorm(subject) : '';
+  if (hasTable('taste') && who) for (const r of db.prepare('SELECT id FROM taste WHERE person = ?').all(who) as Array<{ id: number }>) out.add(`taste:${r.id}`);
+  for (const w of [subject, phrase].filter((x) => x.length >= MIN_PHRASE)) {
+    if (hasTable('taste')) for (const r of db.prepare('SELECT id FROM taste WHERE instr(lower(value), lower(?)) > 0').all(w) as Array<{ id: number }>) out.add(`taste:${r.id}`);
+    if (hasTable('shop_searches')) for (const r of db.prepare('SELECT id FROM shop_searches WHERE instr(lower(query), lower(?)) > 0 OR instr(lower(items_json), lower(?)) > 0 OR person = ?').all(w, w, nameNorm(w)) as Array<{ id: number }>) out.add(`search:${r.id}`);
+    if (hasTable('shop_saved')) for (const r of db.prepare('SELECT id FROM shop_saved WHERE instr(lower(item_json), lower(?)) > 0 OR person = ?').all(w, nameNorm(w)) as Array<{ id: number }>) out.add(`saved:${r.id}`);
+  }
+  return [...out];
+}
+
 /** Items that carry the words (title, duty, history) or are with a person record being forgotten. */
 function itemsFor(subject: string, phrase: string, idKeys: string[]): string[] {
   if (!hasTable('items')) return [];
@@ -140,15 +156,15 @@ function itemsFor(subject: string, phrase: string, idKeys: string[]): string[] {
 }
 
 export function forgetCounts(p: ForgetPlan): string {
-  const parts: Array<[number, string, string]> = [[p.factIds.length, 'fact', 'facts'], [p.statementIds.length, 'statement', 'statements'], [p.episodeIds.length, 'record entry', 'record entries'], [p.pageIds.length, 'page', 'pages'], [p.thingIds.length, 'thing', 'things'], [(p.identityKeys ?? []).filter((k) => !k.startsWith('opens:')).length, 'people entry', 'people entries'], [(p.itemIds ?? []).length, 'list item', 'list items'], [(p.ruleKeys ?? []).length, 'learned-rule entry', 'learned-rule entries'], [(p.planKeys ?? []).length, 'day-plan entry', 'day-plan entries'], [(p.mealKeys ?? []).length, 'meal plan entry', 'meal plan entries']];
+  const parts: Array<[number, string, string]> = [[p.factIds.length, 'fact', 'facts'], [p.statementIds.length, 'statement', 'statements'], [p.episodeIds.length, 'record entry', 'record entries'], [p.pageIds.length, 'page', 'pages'], [p.thingIds.length, 'thing', 'things'], [(p.identityKeys ?? []).filter((k) => !k.startsWith('opens:')).length, 'people entry', 'people entries'], [(p.itemIds ?? []).length, 'list item', 'list items'], [(p.ruleKeys ?? []).length, 'learned-rule entry', 'learned-rule entries'], [(p.planKeys ?? []).length, 'day-plan entry', 'day-plan entries'], [(p.mealKeys ?? []).length, 'meal plan entry', 'meal plan entries'], [(p.shopKeys ?? []).length, 'shopping entry', 'shopping entries']];
   const out = parts.filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
   return out.length ? out.join(', ') : 'nothing';
 }
 
 /** Forget what the plan lists. Returns the counts actually removed. */
-export function applyForget(p: ForgetPlan): { facts: number; statements: number; record: number; pages: number; things: number; people: number; items: number; rules: number; plan: number; meals: number } {
+export function applyForget(p: ForgetPlan): { facts: number; statements: number; record: number; pages: number; things: number; people: number; items: number; rules: number; plan: number; meals: number; shopping: number } {
   ensureEpisodes(); ensureStatements();
-  const out = { facts: 0, statements: 0, record: 0, pages: 0, things: 0, people: 0, items: 0, rules: 0, plan: 0, meals: 0 };
+  const out = { facts: 0, statements: 0, record: 0, pages: 0, things: 0, people: 0, items: 0, rules: 0, plan: 0, meals: 0, shopping: 0 };
   out.facts = deleteFacts(p.factIds);
   removeDocs(p.factIds.map((id) => `facts:${id}`));
   db.transaction(() => {
@@ -277,6 +293,11 @@ export function applyForget(p: ForgetPlan): { facts: number; statements: number;
         const [day, line] = rest.split('\t');
         out.meals += db.prepare('DELETE FROM meal_prep_checks WHERE day = ? AND line = ?').run(day, line).changes;
       }
+    }
+    for (const k of p.shopKeys ?? []) {
+      const [kind, id] = [k.slice(0, k.indexOf(':')), Number(k.slice(k.indexOf(':') + 1))];
+      const table = kind === 'taste' ? 'taste' : kind === 'search' ? 'shop_searches' : kind === 'saved' ? 'shop_saved' : '';
+      if (table && hasTable(table)) out.shopping += db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(id).changes;
     }
   })();
   removeDocs(p.episodeRefs);

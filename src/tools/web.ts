@@ -53,7 +53,7 @@ function isPrivateHost(host: string): boolean {
  * point at 127.0.0.1) and curl is pinned to the checked address, and redirects
  * are followed by hand so a 302 to localhost or a private network is refused too.
  */
-async function fetchPublicText(start: string, maxHops = 5): Promise<string> {
+export async function fetchPublicText(start: string, maxHops = 5, maxBuffer = 1024 * 1024): Promise<string> {
   let url = start;
   for (let hop = 0; hop <= maxHops; hop++) {
     const parsed = assertSafeUrl(url);
@@ -71,7 +71,7 @@ async function fetchPublicText(start: string, maxHops = 5): Promise<string> {
       '-A', 'Mozilla/5.0',
       '-w', '\n__FETCH_META__%{http_code} %{redirect_url}',
       url,
-    ], { maxBuffer: 1024 * 1024 });
+    ], { maxBuffer });
     const marker = '\n__FETCH_META__';
     const cut = stdout.lastIndexOf(marker);
     const body = cut >= 0 ? stdout.slice(0, cut) : stdout;

@@ -21,6 +21,7 @@ import { sendNowTools } from './send-now.js';
 import { webBookingTools, bookingBrowserTools } from './web-booking.js';
 import { instacartCartTools } from './instacart-cart.js';
 import { mealPlanTools } from './meal-plans.js';
+import { shopTools } from './shop.js';
 import { researchTools } from './research.js';
 import { travelTools } from './travel.js';
 import { webTaskTools, checkDownloadsTool, enterOwnerCodeTool, openSignInLinkTool, desktopTool, fillLoginTool, fill2faTool } from './web-task.js';
@@ -119,6 +120,8 @@ export const toolRegistry: Record<string, ToolDef[]> = {
   'web-booking': [...webBookingTools, ...webTaskTools, ...instacartCartTools, ...rideTools],
   // A month of dinners and grocery trips (src/meal-plan.ts): owner admin/DM only, no model calls, buys nothing.
   meals: mealPlanTools,
+  // Shopping by text: results read from store pages, taste, the shortlist (src/tools/shop.ts).
+  shop: shopTools,
   // Only the booking sub-agent (web-booking.ts BOOKING_GROUP) gets these.
   // Booking and website-job runs: the scoped browser tools, plus proof that a
   // download landed and a web search for "how do I export/cancel on X".
