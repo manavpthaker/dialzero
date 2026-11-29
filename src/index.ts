@@ -345,6 +345,7 @@ async function main() {
     ['hygiene', startHygieneLoop],
     ['family-scheduler', () => { startFamilyRuntimeScheduler(); }],
     ['email-reconciliation', startEmailReconciliationRuntime],
+    ['promise-ledger', () => { void import('./promise-ledger.js').then((m) => m.startPromiseLedger()).catch((err) => console.error('[promise-ledger] start:', err)); }], // promises in sent mail, kept by evidence; PROMISE_LEDGER
     ['omi-sync', startOmiSync],                    // also needs OMI_MCP_KEY; OMI_SYNC_ENABLED
     ['text-loops', startTextLoops],                // the owner's own text threads → replies owed, promises, plans
     ['speech-coach', startSpeechCoach],            // weekly speaking summary; SPEECH_COACH_ENABLED

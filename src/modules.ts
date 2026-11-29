@@ -375,8 +375,12 @@ export const MODULES: ModuleSpec[] = [
     description: 'Reads, searches, archives and drafts your email (Gmail, or the Spark app) and tracks which emails still need a reply.',
     defaultEnabled: true,
     tools: ['email', 'spark', 'email-reconciliation'],
-    start: ['email-reconciliation'],
+    start: ['email-reconciliation', 'promise-ledger'],
     env: [
+      { key: 'PROMISE_LEDGER', example: 'off', description: 'on = "I\'ll send you the deck Friday" in mail you sent becomes a promise to that person, closed by itself when you later email or text them the thing (logged, undo with scripts/hygiene-revert.ts), and Monday\'s morning check-in says how many promises from two weeks ago you kept. Off by default. Plain code, no AI.' },
+      { key: 'PROMISE_SKIP_DOMAINS', description: 'Comma list of domains whose mail is templated outreach, not your word to one person (e.g. a mailing tool\'s domain). Mail to or from them files no promises.' },
+      { key: 'PROMISE_LEDGER_CRON', example: '20 8-22/2 * * *', description: 'When the promise ledger reads your sent mail (local time).' },
+      { key: 'PROMISE_LEDGER_LINE_CRON', example: '10 8 * * 1', description: 'When the weekly "promises kept" line is staged (before the morning check-in, local time).' },
       { key: 'EMAIL_SOURCE', example: 'gmail', description: 'gmail (default when Google is connected), spark, or none.' },
       { key: 'SPARK_BIN', example: '/usr/local/bin/spark', description: 'Path to the Spark command-line tool (only if EMAIL_SOURCE=spark).' },
       { key: 'EMAIL_RECONCILIATION_ENABLED', example: 'true', featureSwitch: { defaultOn: true }, description: 'true (default) = every 15 minutes, check tracked emails for replies and RSVPs (read-only).' },

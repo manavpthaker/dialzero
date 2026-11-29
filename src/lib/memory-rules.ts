@@ -178,6 +178,18 @@ export function notARealCommitment(c: { counterpart?: string | null; text: strin
   return null;
 }
 
+/**
+ * Is this commitment row a promise the owner made? Some sources file plans, worries and statuses as
+ * commitments ("haircut_plan", "health_concern", "status"); a promise's label says so: promised,
+ * commitment, follow-up. Returns why not, or null when it reads like one (src/promise-ledger.ts).
+ */
+export function notAPromiseRow(r: { predicate: string }): string | null {
+  const p = lc(r.predicate).replace(/[_-]+/g, ' ');
+  if (/^(awaiting|waiting on)\b/.test(p)) return "someone else's promise";
+  if (/\b(promis\w*|commit\w*|follow ?up|owes?|will send|intro)\b/.test(p)) return null;
+  return 'a status or note, not a promise';
+}
+
 // ── People ──────────────────────────────────────────────────────────────────
 
 const HONORIFIC = /^(mr|mrs|ms|miss|mx|dr|coach|teacher|aunt|uncle|auntie)\.?\s+/i;

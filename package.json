@@ -154,6 +154,7 @@
     "test:page-reader": "tsx scripts/test-page-reader.ts",
     "test:shop-cart": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-shop-cart.ts",
     "test:offer-to-book": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-offer-to-book.ts",
+    "test:promise-ledger": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-promise-ledger.ts",
     "texts:loops": "tsx scripts/text-loops-review.ts",
     "omi-live": "tsx scripts/omi-live.ts",
     "omi:reread": "tsx scripts/omi-reread.ts"
