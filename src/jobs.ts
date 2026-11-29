@@ -399,12 +399,17 @@ export async function stopItem(whichText: string): Promise<string> {
   // owner's stop, and everything else under the item stops with it (src/items/close.ts).
   const { setNextWho } = await import('./items/follow-hook.js');
   setNextWho(m.item.key, { ...OWNER_TEXT, reason: 'the owner said stop' });
+  // One stop stops all of it: the thing this piece was for, and its other pieces (src/owner-stop.ts; a cart step alone).
+  const { ownerStoppedWork } = await import('./owner-stop.js');
+  const { rowStatus } = await import('./items/close.js');
+  const before = rowStatus(m.item.key);
   if (kind === 'errand') {
     const { cancelErrand } = await import('./errands.js');
     cancelErrand(id);
-    return `Stopped: ${m.item.title.replace(/\.$/, '')}.`;
+    return `Stopped: ${m.item.title.replace(/\.$/, '')}.${await ownerStoppedWork(m.item.key, before)}`;
   }
-  return (await stopJobById(id, 'Stopped by the owner.')) ?? `Stopped: ${m.item.title.replace(/\.$/, '')}.`;
+  const said = (await stopJobById(id, 'Stopped by the owner.')) ?? `Stopped: ${m.item.title.replace(/\.$/, '')}.`;
+  return `${said}${await ownerStoppedWork(m.item.key, before)}`;
 }
 
 /** The owner's item for an open list entry: its own item, made now by the mirror if it has none yet. */
