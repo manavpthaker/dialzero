@@ -119,6 +119,7 @@ async function main() {
     ['followups', startFollowups],
     // Texts and emails still in their undo window when the assistant restarted: due soon → sent, later → dropped and said.
     ['held-sends', () => { void import('./held-sends.js').then((m) => m.startHeldSweep()).catch((err) => console.error('[held-sends] start:', err)); }],
+    ['offer-to-book', () => { void import('./offer-to-book.js').then((m) => m.startOfferToBook()).catch((err) => console.error('[offer-to-book] start:', err)); }],
     // Calls/jobs the owner approved for the Family chat: post results back there.
     ['family-requests', startFamilyRequests],
     // Health watchdog: texts once, with the fix, when something stays broken 30 minutes.
