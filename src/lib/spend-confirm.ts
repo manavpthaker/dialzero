@@ -148,3 +148,43 @@ export async function spendNote(a: SpendFields & { id: number }, ownTurn: boolea
   if (!spendInfo(a).spend) return '';
   return ownTurn ? askSpendCode(a) : 'It spends money: when the owner says go, a confirm code is texted to them, and only that code runs it.';
 }
+
+
+// ── A running job that stops at a price ("UberX to the airport, $34. Request it?") ─────────────────────────────────
+// The owner's yes to that question spends money just like a staged action does, so it needs a code too. Only the
+// question the job itself asked is read; a "no" always goes through.
+const JOB_SPEND_WORDS = /\b(request|reserve|book|buy|purchase|order|pay|checkout|check ?out|subscribe|renew|upgrade|tip|place it|confirm (?:the|this) (?:ride|order|booking|purchase))\b/i;
+const JOB_NO = /^\s*(no|nope|nah|don'?t|do not|skip|stop|cancel|never ?mind|not now|wait|hold)\b/i;
+
+/** The amount a job's own question asks the owner to spend, or null when it isn't a spend. */
+export function jobAskCents(ask: string | null | undefined): number | null {
+  const t = String(ask ?? '');
+  if (NO_BUY.test(t) || !JOB_SPEND_WORDS.test(t)) return null;
+  const a = amountsIn(t);
+  return a.length ? Math.max(...a) : null;
+}
+
+/**
+ * Before the owner's answer reaches a job that stopped at a price: null = let it through (a no, not a spend, or the
+ * code checks out); a string = the line for the model (a code was texted, or the number was wrong). Fails closed.
+ */
+export async function jobSpendGate(jobId: number, ask: string | null | undefined, words: string): Promise<string | null> {
+  try {
+    const cents = jobAskCents(ask);
+    if (cents == null || JOB_NO.test(words)) return null;
+    const subject = `job:${jobId}`;
+    const detail = String(cents);
+    if (codeConfirmed(subject, detail)) return null;
+    const c = checkCode(subject, detail, words);
+    if (c.ok) return null;
+    if (c.why === 'wrong') return `${SPEND_LINE}: that number isn't the code. Ask them to check the text. The job is still waiting.`;
+    if (c.why === 'burned') return `${SPEND_LINE}: too many wrong tries, so that code stopped working. Nothing was bought; the job is still waiting.`;
+    const code = issueCode(subject, detail);
+    const what = String(ask).replace(/\s+/g, ' ').trim().slice(0, 140);
+    await textOwner(`To approve ${usd(cents)} (${what}), reply ${code}. Good for ${codeMinutes()} minutes. Nothing is bought without it.`, `spend:job:${jobId}`);
+    return `It spends money (${usd(cents)}), so a "yes" isn't enough: a confirm code was just texted to the owner. Don't repeat or guess the code. When they reply with it, call answer_job again with their message. The job is still waiting; nothing was bought.`;
+  } catch (err) {
+    console.error('[spend-guard] job check failed; refusing:', err instanceof Error ? err.message : err);
+    return `${SPEND_LINE}. Nothing was bought; the job is still waiting.`;
+  }
+}

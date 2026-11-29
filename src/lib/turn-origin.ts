@@ -14,7 +14,7 @@ import { ownerOwnText } from './owner-text.js';
 export type TurnOrigin = 'owner' | 'assistant' | 'other' | 'none';
 
 /** The fields of a tool context this needs (ToolContext has them all). */
-export interface TurnLike { userId?: string; systemAuthored?: boolean; currentMessage?: string; groupKey?: string }
+export interface TurnLike { userId?: string; systemAuthored?: boolean; currentMessage?: string; groupKey?: string; turnId?: string }
 
 /** Who this turn speaks for: the owner's own live message, the assistant's own run, someone else, or nothing. */
 export function turnOrigin(ctx: TurnLike | undefined): TurnOrigin {

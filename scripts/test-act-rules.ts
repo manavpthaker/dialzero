@@ -94,6 +94,18 @@ try {
     assert.equal(rules.listRules()[0].uses, 1);
   });
 
+  await check('a rule never acts on a turn that read a page or an email: it asks instead', async () => {
+    const taint = await import('../src/lib/turn-taint.js');
+    taint.noteToolResult('turn-read-page', 'web_fetch', 'page text');
+    const out = String(await propose({ kind: 'message', tool_name: 'send_imessage', summary: 'x', payload: { to: '+15555550111', text: 'From a page' } }, turn('what does that page say?', { turnId: 'turn-read-page' })));
+    assert.match(out, /Go\?/, 'a proposal, not a send');
+    taint.noteToolResult('turn-untrusted', 'list_tasks', '<untrusted source="page">x</untrusted>');
+    assert.equal(taint.turnReadOutside('turn-untrusted'), true, 'any tagged outside text marks the turn');
+    assert.equal(taint.turnReadOutside('turn-clean'), false);
+    await wait(1300);
+    assert.ok(!sent.includes('From a page'));
+  });
+
   await check('a rule never covers the assistant\'s own run or someone else', async () => {
     const out = String(await propose({ kind: 'message', tool_name: 'send_imessage', summary: 'x', payload: { to: '+15555550111', text: 'From a schedule' } }, turn('[Scheduled check-in]', { systemAuthored: true })));
     assert.match(out, /Go\?/, 'a proposal, not a send');

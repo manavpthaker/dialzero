@@ -17,6 +17,7 @@ import db, { getPersonHandles, findPersonByEmail, findPersonByPhone } from '../d
 import { getOwner } from '../config.js';
 import { normalizePhone } from './phone.js';
 import { ownersOwnTurn, type TurnLike } from './turn-origin.js';
+import { turnReadOutside } from './turn-taint.js';
 import { holdFor, isFirstMessageTo, type HoldKind } from './hold-length.js';
 import { spendInfo } from './spend-confirm.js';
 import { ruleCovering, type ActRule } from '../act-rules.js';
@@ -29,7 +30,7 @@ const BUSINESS_TOOLS = new Set(['email_errand', 'place_call', 'errand', 'web_tas
 const SPEND_TOOLS = new Set(['browser_reorder', 'instacart_order', 'site_order']);
 const RISKY_DESKTOP = /\b(rm|delete|trash|erase|wipe|format|uninstall|terminal|bash|zsh|sudo|shell|script)\b/i;
 
-export type GoWhy = 'not_their_turn' | 'not_asked' | 'money' | 'new_person' | 'risky_desktop';
+export type GoWhy = 'not_their_turn' | 'not_asked' | 'money' | 'new_person' | 'risky_desktop' | 'read_outside';
 export type GoDecision =
   | { run: 'now'; rule?: ActRule }
   | { run: 'hold'; ms: number; kind: HoldKind; rule?: ActRule }
@@ -59,6 +60,7 @@ const GO_LINES: Record<GoWhy, string> = {
   money: 'it spends money, so it waits for the owner\'s confirm code',
   new_person: 'they have never written to the owner, so the first message waits for their go',
   risky_desktop: 'the plan deletes files or runs commands, so it waits for their go',
+  read_outside: "this turn read a page, an email or the record, and the owner didn't ask for this in their own words, so their always rule doesn't cover it; it waits for their go",
 };
 const go = (why: GoWhy): GoDecision => ({ run: 'go', why, line: GO_LINES[why] });
 
@@ -70,6 +72,8 @@ export function decideGo(a: GoAsk): GoDecision {
   const asked = a.asked === true;
   const rule = asked || !a.staged ? null : ruleCovering(a.staged);
   if (!asked && !rule) return go('not_asked');
+  // An always rule acts on its own only when nothing outside the owner's own words was read this turn (lib/turn-taint.ts).
+  if (!asked && rule && turnReadOutside(a.context?.turnId)) return go('read_outside');
   if (a.tool === 'computer_use_task' && RISKY_DESKTOP.test(a.plan ?? a.staged?.summary ?? '')) return go('risky_desktop');
   const message = MESSAGE_TOOLS.has(a.tool);
   const who = a.to ? { to: a.to, personId: a.personId ?? null } : a.staged ? recipientsOf(a.staged.payload_json) : { to: [], personId: a.personId ?? null };

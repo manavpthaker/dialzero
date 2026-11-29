@@ -41,6 +41,7 @@ import {
   toOpenAIFunctionTool,
   toolOutputToOpenAI,
 } from './lib/openai.js';
+import { noteToolResult } from './lib/turn-taint.js';
 
 // Turn cap: worst-case a runaway tool loop is MAX_TURNS primary-model calls each carrying
 // the full context, so this is a cost ceiling as much as a safety one. The tool-strip
@@ -1035,6 +1036,7 @@ export async function runAgent(
           familyManifestAuthorization: familyClaim?.authorization,
           reverifyFamilyAudience: groupConfig.key === 'family' ? authorizeFamilyTool : undefined,
         });
+        noteToolResult(turnId, block.name, output);
         if (groupConfig.key === 'family'
           && block.name === 'family_list_events'
           && typeof output === 'string') {

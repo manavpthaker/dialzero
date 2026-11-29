@@ -105,6 +105,24 @@ try {
     assert.equal((codes.checkCode('action:999', '100|example', c2) as { why: string }).why, 'none', 'burned for good');
   });
 
+  await check('a job that stops at a price: the owner\'s yes needs a code, a no goes straight through', async () => {
+    const jobs = await import('../src/jobs.js');
+    const id = jobs.openJob('web_task', 'Get a ride to the airport.');
+    jobs.waitOnOwner(id, 'decision', 'UberX from home to the airport, $34, car 4 min away. Request it?');
+    const before = texts.length;
+    const first = await jobs.answerItem('', 'yes');
+    assert.match(first, /confirm code was just texted/);
+    assert.equal(texts.length, before + 1);
+    assert.match(texts.at(-1)!, /\$34\.00/);
+    assert.equal((db.prepare('SELECT answer FROM jobs WHERE id = ?').get(id) as { answer: string | null }).answer, null, 'the yes never reached the job');
+    const code = lastCode();
+    assert.match(await jobs.answerItem('', code === '0000' ? 'yes 1111' : 'yes 0000'), /isn't the code/);
+    assert.ok(!/confirm code|isn't the code|spends money/.test(await jobs.answerItem('', `yes ${code}`)), 'the code lets the answer through');
+    assert.equal(await spend.jobSpendGate(999, 'UberX, $34. Request it?', 'no thanks'), null, 'a no is never held');
+    assert.equal(await spend.jobSpendGate(999, 'Which time works, 7 or 7:30?', 'yes'), null, 'no price, not a spend');
+    assert.equal(spend.jobAskCents('Table for 4 at 7, no deposit. Book it?'), null, 'booking words with no amount are not a spend');
+  });
+
   console.log(`\n${passed} passed`);
 } finally {
   rmSync(tempRoot, { recursive: true, force: true });

@@ -356,6 +356,12 @@ export async function answerItem(whichText: string, answer: string): Promise<str
     finishJob(id, 'done', 'Handed to a phone call.');
     return `The owner wants a call. Start it NOW with call_now (owner_request = their exact words): goal "${String(spec.goal ?? job.title)}", calling the office behind ${String(spec.to ?? '')} (look up their main number and hours with web_search; follow any timing they gave, e.g. "after 9"). Only say "calling" after call_now succeeds.`;
   }
+  // A job that stopped at a price: the owner's yes spends money, so it needs their code (lib/spend-confirm.ts).
+  if (job.waiting_for !== 'code' && job.waiting_for !== 'link') {
+    const { jobSpendGate } = await import('./lib/spend-confirm.js');
+    const held = await jobSpendGate(id, job.ask, answer);
+    if (held) return held;
+  }
   let stored = answer.trim();
   // "I didn't get a code": ask the site to send it again (or by text) instead of
   // demanding the code again.
