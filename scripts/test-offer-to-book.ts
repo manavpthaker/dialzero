@@ -67,7 +67,7 @@ person('Example Dental Arts', null, ['2125552005']);
 person('Riley', 'Barber', ['2125552006']);
 // Far from home: a barber at an address in another state.
 person('Faraway Barbershop', null, ['2125552007']);
-db.prepare(`INSERT INTO facts (subject, predicate, object, source) VALUES ('faraway barbershop', 'registered for', 'Haircut at Faraway Barbershop on 2019-03-02 @ 100 Peach St, Atlanta, GA 30303', 'test')`).run();
+db.prepare(`INSERT INTO facts (subject, predicate, object, source) VALUES ('faraway barbershop', 'registered for', 'Haircut at Faraway Barbershop on 2019-03-02 @ 100 Pine St, Portland, OR 97201', 'test')`).run();
 db.prepare(`INSERT INTO facts (subject, predicate, object, source) VALUES ('owner', 'home_address', '12 Main St, Springfield, NY 10001', 'test')`).run();
 
 const task = (title: string, extra: Record<string, unknown> = {}) => createTask({ title, group_id: 'admin', assignee: 'owner', sync_to_google: false, ...extra } as Parameters<typeof createTask>[0]);
