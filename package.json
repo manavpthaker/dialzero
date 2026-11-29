@@ -126,6 +126,7 @@
     "test:go-policy": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-go-policy.ts",
     "test:held-sends": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-held-sends.ts",
     "test:spend-guard": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-spend-guard.ts",
+    "test:act-rules": "ASSISTANT_TIMEZONE=America/New_York tsx scripts/test-act-rules.ts",
     "items:mirror": "tsx scripts/items-mirror.ts",
     "items:ingest-log": "tsx scripts/items-ingest-log.ts",
     "items:embed": "tsx scripts/items-embed.ts",

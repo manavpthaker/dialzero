@@ -30,11 +30,13 @@ import { prepareWebTask, runWebTaskAction } from '../web-task.js';
 import { runEmailErrandAction } from './followups.js';
 import { stillWanted } from '../items/actor-guard.js';
 import { ownersOwnTurn, ownWordsOnly } from '../lib/turn-origin.js';
-import { answersAsk, markShown, namesAction, readGo, goReplyMinutes } from '../lib/go-context.js';
-import { actionIsFirstMessage, MESSAGE_TOOLS, recipientsOf } from '../lib/go-policy.js';
+import { answersAsk, markShown, namesAction, readAlways, readGo, goReplyMinutes } from '../lib/go-context.js';
+import { actionIsFirstMessage, MESSAGE_TOOLS, recipientsOf, type GoDecision } from '../lib/go-policy.js';
 import { holdFor, type HoldKind } from '../lib/hold-length.js';
-import { heldLine, holdThenRun } from '../held-sends.js';
+import { heldLine, heldNotify, holdThenRun } from '../held-sends.js';
+import { mayAutoRun, runNow } from '../lib/autorun.js';
 import { askSpendCode, spendCodeRefusal, spendCodeWaiting, spendInfo, spendRefusal, SPEND_LINE } from '../lib/spend-confirm.js';
+import { addRule, noteRuleUse, ruleWords } from '../act-rules.js';
 
 type ExecutorResult = { outcome: string; outcome_url?: string; actual_cost_cents: number };
 type Executor = (action: Action) => Promise<ExecutorResult>;
@@ -167,18 +169,23 @@ function whoOf(row: Action): string {
   return String(p.name || to.join(', ') || 'them');
 }
 
-/** The hold a message gets when it starts (a go or the owner's ask), or 0 to send at once. */
+/** The hold a message gets when it starts (a go, the owner's ask, or a rule), or null to send at once. */
 function holdOf(row: Action, kind: HoldKind): number {
   if (!MESSAGE_TOOLS.has(row.tool_name)) return 0;
   return holdFor(kind).ms;
 }
 
+export interface ExecuteOpts {
+  /** The go policy's decision when it starts without a go (lib/autorun.ts): a rule covers it. */
+  decision?: GoDecision;
+}
+
 /**
- * Run a proposed action: the execute half of confirm_action, once the owner's own go is established. Re-checks the
- * kill switch, status, carts-only, the spend guard, the caps and the list. A text or email waits out its undo window
- * first.
+ * Run a proposed action: the execute half of confirm_action, once the owner's go is established (their own "go", or
+ * one of their own "always" rules on their own turn). Re-checks the kill switch, status, carts-only, the spend guard,
+ * the caps and the list. A text or email waits out its undo window first.
  */
-export async function executeAction(id: number): Promise<string> {
+export async function executeAction(id: number, opts: ExecuteOpts = {}): Promise<string> {
   const enabled = checkActionsEnabled();
   if (!enabled.ok) return enabled.reason!;
   const row = getAction(id);
@@ -201,14 +208,19 @@ export async function executeAction(id: number): Promise<string> {
   // Closed on the owner's list since it was proposed: a late "go" doesn't run it.
   if (!stillWanted([`action:${id}`], 'action', `${row.summary.slice(0, 80)} (action #${id})`).go) { cancelAction(id); return `Action #${id} was closed on the owner's list, so it didn't run. Propose it again if they still want it.`; }
 
+  const rule = opts.decision && opts.decision.run !== 'go' ? opts.decision.rule : undefined;
+  if (rule) noteRuleUse(rule.id, id);
   // A text or email holds first, for its undo window (lib/hold-length.ts).
-  const kind: HoldKind = actionIsFirstMessage(row.tool_name, row.payload_json) ? 'first_message' : 'after_go';
+  const kind: HoldKind = rule ? 'rule' : actionIsFirstMessage(row.tool_name, row.payload_json) ? 'first_message' : 'after_go';
   const ms = holdOf(row, kind);
   if (ms > 0) {
     const label = `Sending to ${whoOf(row)}`;
     holdThenRun(id, label, ms, (a) => executor(a), Date.now(), kind);
+    // Under a rule the owner didn't just say go: the code tells them itself, so they can still stop it.
+    if (rule) await heldNotify(`held:${id}`, `${label} in ${Math.round(ms / 1000)}s under your rule "${ruleWords(rule)}": ${row.summary.replace(/\s+/g, ' ').slice(0, 160)}. Reply undo to stop it.`);
     return heldLine(id, label, `"${row.summary.replace(/\s+/g, ' ').slice(0, 80)}"`, ms);
   }
+  if (rule) await heldNotify(`rule:${id}`, `Started under your rule "${ruleWords(rule)}": ${row.summary.replace(/\s+/g, ' ').slice(0, 160)}. Reply stop to stop it.`);
 
   confirmAction(id);
   markActionExecuting(id);
@@ -297,6 +309,9 @@ export const actionTools: ToolDef[] = [
         const code = ownersOwnTurn(context) ? await askSpendCode(row) : 'It spends money: when the owner says go, a confirm code is texted to them, and only that code runs it.';
         return `${dmFormat(row)}\n${code}`;
       }
+      // One of the owner's own "always" rules covers exactly this, on their own turn: it starts (a message after its undo window).
+      const auto = mayAutoRun({ tool: tool_name, context, costCents: estCents, staged: row });
+      if (auto) return runNow(id, auto);
       return dmFormat(row);
     },
   },
@@ -311,13 +326,14 @@ export const actionTools: ToolDef[] = [
           edits: { type: 'object', description: 'Optional partial payload to merge into the frozen payload (e.g. {quantity: 2}). If present, the action is re-proposed, NOT executed.' },
           summary: { type: 'string', description: 'Optional new summary (only used alongside edits / a re-estimate).' },
           estimated_cost_cents: { type: 'number', description: 'Optional new cost estimate in cents (use when an edit changes the price).' },
+          always: { type: 'boolean', description: 'True only when the owner\'s whole reply is "always" (or "yes always"): runs this once and makes a rule so the same kind at the same place runs without asking next time. Never for money, a first message to someone new, signing in or closing an account; those always ask.' },
         },
         required: ['id'],
       },
     },
     handler: async (input, context?: ToolContext) => {
-      const { id, edits, summary, estimated_cost_cents } = input as {
-        id: number; edits?: Record<string, unknown>; summary?: string; estimated_cost_cents?: number;
+      const { id, edits, summary, estimated_cost_cents, always } = input as {
+        id: number; edits?: Record<string, unknown>; summary?: string; estimated_cost_cents?: number; always?: boolean;
       };
 
       const enabled = checkActionsEnabled();
@@ -375,7 +391,16 @@ export const actionTools: ToolDef[] = [
           return why;
         }
       }
-      return executeAction(id);
+      // "Always": only from the owner's own whole reply, and never for what always asks.
+      let ruleNote = '';
+      if (always) {
+        if (!context || !readAlways(context.currentMessage ?? '')) ruleNote = ' (No rule made: their reply wasn\'t "always".)';
+        else {
+          try { const r = addRule(row); ruleNote = ` Rule made: "${ruleWords(r)}" runs without asking from now on (they can say "my rules" to see or remove it).`; }
+          catch (err) { ruleNote = ` No rule made: ${err instanceof Error ? err.message : String(err)} Tell them in one line.`; }
+        }
+      }
+      return `${await executeAction(id)}${ruleNote}`;
     },
   },
   {
@@ -414,6 +439,31 @@ export const actionTools: ToolDef[] = [
       const pending = listPendingActions();
       if (pending.length === 0) return 'No pending actions.';
       return pending.map((a) => `#action:${a.id}: ${a.summary} (${usd(a.estimated_cost_cents)}${a.reversible ? ', reversible' : ''}) — proposed ${a.proposed_at}`).join('\n');
+    },
+  },
+  {
+    definition: {
+      name: 'my_rules',
+      description: 'The owner\'s "always" rules (made when they reply "always" to a "Go?"): list them, switch one off or on, or remove one. USE WHEN: they ask "my rules", "what do you do without asking", "turn off rule 2", "stop doing X without asking", "remove rule 2". Changes only from the owner\'s own message.',
+      input_schema: {
+        type: 'object' as const,
+        properties: {
+          action: { type: 'string', enum: ['list', 'off', 'on', 'remove'], description: 'list (default), off, on or remove.' },
+          id: { type: 'number', description: 'The rule number, for off / on / remove.' },
+        },
+        required: [],
+      },
+    },
+    handler: async (input, context?: ToolContext) => {
+      const { action, id } = input as { action?: string; id?: number };
+      const { describeRules, setRuleOn, removeRule } = await import('../act-rules.js');
+      const what = action ?? 'list';
+      if (what === 'list') return describeRules();
+      if (!ownersOwnTurn(context)) return 'Only the owner can change their rules, from their own message.';
+      if (!id) return 'Which rule? Give its number from the list.';
+      const ok = what === 'remove' ? removeRule(id) : setRuleOn(id, what === 'on');
+      if (!ok) return `No rule ${id}. ${describeRules()}`;
+      return `${what === 'remove' ? 'Removed' : what === 'off' ? 'Switched off' : 'Switched on'} rule ${id}.${what === 'on' ? '' : ' That kind of thing asks "Go?" again.'}`;
     },
   },
   {

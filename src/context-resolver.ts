@@ -778,7 +778,7 @@ export function loadSystemBlocks(
       const dayAgo = new Date(Date.now() - 24 * 3600_000).toISOString().replace('T', ' ').slice(0, 19);
       const pend = listPendingActions(10).filter((a) => a.proposed_at >= dayAgo);
       if (pend.length) {
-        dynamicParts.push(`\n## Waiting on the owner's "go"\n${pend.map((a) => `- #action:${a.id} (${a.proposed_at.slice(11, 16)} UTC): ${a.summary.replace(/\s+/g, ' ').slice(0, 160)}`).join('\n')}\n"go" / "yes" / "do it" / "allow once" → confirm_action on the one they're answering (the one you just asked about); a bare yes only counts for an ask shown in this chat in the last few minutes, with nothing else waiting. "no" → cancel_action. Anything that spends money runs only on the confirm code texted to them, never a go: don't guess it. Never propose the same thing again because they said go.`);
+        dynamicParts.push(`\n## Waiting on the owner's "go"\n${pend.map((a) => `- #action:${a.id} (${a.proposed_at.slice(11, 16)} UTC): ${a.summary.replace(/\s+/g, ' ').slice(0, 160)}`).join('\n')}\n"go" / "yes" / "do it" / "allow once" → confirm_action on the one they're answering (the one you just asked about); a bare yes only counts for an ask shown in this chat in the last few minutes, with nothing else waiting. "always" (their whole reply) → confirm_action with always: true. "no" → cancel_action. Anything that spends money runs only on the confirm code texted to them, never a go: don't guess it. Never propose the same thing again because they said go.`);
       }
     } catch { /* none */ }
   }

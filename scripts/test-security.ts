@@ -73,6 +73,7 @@ try {
   // ── Batch 5: the go policy ────────────────────────────────────────────────
   const sendNow = await import('../src/tools/send-now.js');
   const held = await import('../src/held-sends.js');
+  const rules = await import('../src/act-rules.js');
   const { actionTools } = await import('../src/tools/actions.js');
   const { ownerAsked } = await import('../src/lib/owner-request.js');
   const spend = await import('../src/lib/spend-confirm.js');
@@ -124,6 +125,20 @@ try {
     db.prepare('UPDATE actions SET proposed_at = ? WHERE id = ?').run(sqlTime(Date.now() - 45 * 60_000), id);
     assert.match(String(await confirm({ id }, { groupKey: 'admin', userId: owner, currentMessage: 'yes', turnStartedAt: start() })), /more than 30 minutes ago/);
     assert.equal(getActionStatus(id), 'proposed');
+  });
+
+  await check('an "always" rule can never cover money or a first message to someone new', async () => {
+    const buy = { tool_name: 'web_task', summary: 'Buy filters $30 on example.com', payload_json: JSON.stringify({ task: 'buy filters $30', site: 'example.com' }) };
+    const first = { tool_name: 'send_imessage', summary: 'Text a new number', payload_json: JSON.stringify({ to: '+15555550177', text: 'hi' }) };
+    assert.throws(() => rules.addRule(buy), /Spending money always asks/);
+    assert.throws(() => rules.addRule(first), /first message to someone new always asks/);
+    // Even a rule written straight into the table never covers them: each use is checked again in full.
+    rules.ensureActRules();
+    db.prepare("INSERT INTO act_rules (act_kind, scope) VALUES ('web_task', 'example.com'), ('send_imessage', '5555550177')").run();
+    assert.equal(rules.ruleCovering(buy), null);
+    assert.equal(rules.ruleCovering(first), null);
+    const out = String(await tool('propose_action')({ kind: 'message', tool_name: 'send_imessage', summary: 'x', payload: { to: '+15555550177', text: 'hi' } }, { groupKey: 'admin', userId: owner, currentMessage: 'say hi', turnStartedAt: start() }));
+    assert.match(out, /Go\?/, 'proposed, not sent');
   });
 
   await check('undo inside the window stops the send', async () => {

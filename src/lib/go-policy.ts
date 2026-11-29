@@ -5,7 +5,8 @@
 //     or anyone else) → it waits for their go. That is the prompt-injection guard: nothing outside the owner's own
 //     messages starts work, and an old yes is never reused by a background run.
 //   - It spends money → it waits for the owner's one-time code, never a plain go (lib/spend-confirm.ts).
-//   - The owner didn't ask for it in their own words (it's the assistant's idea) → their go.
+//   - The owner didn't ask for it in their own words (it's the assistant's idea) → their go, unless one of their own
+//     "always" rules covers exactly this (src/act-rules.ts; never money or a first message).
 //   - A text or email to someone who has never written to the owner and was never messaged through the gate before
 //     (a first message) → their go.
 //   - A desktop plan that deletes files or runs commands → their go.
@@ -18,6 +19,7 @@ import { normalizePhone } from './phone.js';
 import { ownersOwnTurn, type TurnLike } from './turn-origin.js';
 import { holdFor, isFirstMessageTo, type HoldKind } from './hold-length.js';
 import { spendInfo } from './spend-confirm.js';
+import { ruleCovering, type ActRule } from '../act-rules.js';
 
 /** Tools whose result is a message to another person. */
 export const MESSAGE_TOOLS = new Set(['send_imessage', 'send_email']);
@@ -29,8 +31,8 @@ const RISKY_DESKTOP = /\b(rm|delete|trash|erase|wipe|format|uninstall|terminal|b
 
 export type GoWhy = 'not_their_turn' | 'not_asked' | 'money' | 'new_person' | 'risky_desktop';
 export type GoDecision =
-  | { run: 'now' }
-  | { run: 'hold'; ms: number; kind: HoldKind }
+  | { run: 'now'; rule?: ActRule }
+  | { run: 'hold'; ms: number; kind: HoldKind; rule?: ActRule }
   | { run: 'go'; why: GoWhy; line: string };
 
 export interface Staged { tool_name: string; summary: string; payload_json: string; estimated_cost_cents?: number | null }
@@ -47,7 +49,7 @@ export interface GoAsk {
   personId?: number | null;
   /** A desktop plan, checked for steps that can't be undone. */
   plan?: string;
-  /** The staged action, for the spend check. */
+  /** The staged action, for the spend check and the owner's "always" rules. */
   staged?: Staged;
 }
 
@@ -66,16 +68,17 @@ export function decideGo(a: GoAsk): GoDecision {
   const staged: Staged = a.staged ?? { tool_name: a.tool, summary: a.plan ?? '', payload_json: '{}', estimated_cost_cents: a.costCents ?? null };
   if ((a.costCents != null && a.costCents > 0) || SPEND_TOOLS.has(a.tool) || spendInfo(staged).spend) return go('money');
   const asked = a.asked === true;
-  if (!asked) return go('not_asked');
+  const rule = asked || !a.staged ? null : ruleCovering(a.staged);
+  if (!asked && !rule) return go('not_asked');
   if (a.tool === 'computer_use_task' && RISKY_DESKTOP.test(a.plan ?? a.staged?.summary ?? '')) return go('risky_desktop');
   const message = MESSAGE_TOOLS.has(a.tool);
   const who = a.to ? { to: a.to, personId: a.personId ?? null } : a.staged ? recipientsOf(a.staged.payload_json) : { to: [], personId: a.personId ?? null };
   if (message && !BUSINESS_TOOLS.has(a.tool) && !priorContact(who.to, who.personId).known) return go('new_person');
   if (message) {
-    const h = holdFor('own');
-    return h.ms > 0 ? { run: 'hold', ms: h.ms, kind: h.kind } : { run: 'now' };
+    const h = holdFor(rule ? 'rule' : 'own');
+    return h.ms > 0 ? { run: 'hold', ms: h.ms, kind: h.kind, ...(rule ? { rule } : {}) } : { run: 'now', ...(rule ? { rule } : {}) };
   }
-  return { run: 'now' };
+  return { run: 'now', ...(rule ? { rule } : {}) };
 }
 
 // ── "Have they written to the owner?" ─────────────────────────────────────────

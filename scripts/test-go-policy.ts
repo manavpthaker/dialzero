@@ -23,6 +23,7 @@ const { readGo, readAlways, answersAsk, markShown } = await import('../src/lib/g
 const { turnOrigin, ownWordsOnly } = await import('../src/lib/turn-origin.js');
 const { ownerAsked, ownerAskedForCall, ownerAskedForWebTask } = await import('../src/lib/owner-request.js');
 const { ownerGoRefusal } = await import('../src/tools/actions.js');
+const { mayAutoRun } = await import('../src/lib/autorun.js');
 
 let passed = 0;
 async function check(name: string, fn: () => void | Promise<void>) { await fn(); passed++; console.log(`PASS  ${name}`); }
@@ -138,6 +139,12 @@ try {
     assert.equal(priorContact(['sam@example.com']).known, true, 'messaged through the gate before');
     assert.equal(actionIsFirstMessage('send_imessage', JSON.stringify({ to: '+15555550142' })), true);
     assert.equal(actionIsFirstMessage('place_call', JSON.stringify({ to: '+15555550142' })), false, 'a call is not a message');
+  });
+
+  await check('autorun only for what needs no go', () => {
+    assert.equal(mayAutoRun({ tool: 'place_call', context: own('x'), staged: { tool_name: 'place_call', summary: 'Call 555-0100', payload_json: '{"to":"+15555550100"}' } }), null, 'its own idea, no rule');
+    assert.equal(mayAutoRun({ tool: 'place_call', context: own('x', { systemAuthored: true }), asked: true }), null, 'its own run');
+    assert.notEqual(mayAutoRun({ tool: 'place_call', context: own('call them'), asked: true }), null);
   });
 
   console.log(`\n${passed} passed`);
